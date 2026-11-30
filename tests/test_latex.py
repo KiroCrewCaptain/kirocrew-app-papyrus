@@ -471,6 +471,22 @@ class TestCompileProject:
         assert result.ok is False
         assert "timed out" in result.log
 
+    async def test_a_bibtex_stopped_at_the_output_cap_fails_the_compile(self, project: Path) -> None:
+        """A capped pass is `_run`'s OUTPUT_LIMIT_EXIT, never bibtex's warning exit 1, so
+        a `.bib` that floods the pipe stops the compile and the note reaches the log."""
+        (project / "main.aux").write_text("\\citation{x}", encoding="utf-8")
+        (project / "main.pdf").write_bytes(b"%PDF-1.4")
+        capped = (latex.OUTPUT_LIMIT_EXIT, "x" * 40 + "\n" + latex.OUTPUT_LIMIT_NOTE)
+        recorder = _RunRecorder(per_operation={"bibtex": capped})
+        with mock.patch.object(
+            latex, "find_compiler", mock.AsyncMock(return_value="/usr/bin/pdflatex")
+        ), mock.patch.object(latex, "_find_bibtex", return_value="/usr/bin/bibtex"), \
+                mock.patch.object(latex, "_run", recorder):
+            result = await latex.compile_project(project, "main.tex")
+        assert result.ok is False
+        assert latex.OUTPUT_LIMIT_NOTE in result.log
+        assert recorder.operations == ["compile", "bibtex"]
+
     async def test_skips_bibtex_when_the_aux_has_no_citations(self, project: Path) -> None:
         (project / "main.aux").write_text("\\relax", encoding="utf-8")
         (project / "main.pdf").write_bytes(b"%PDF-1.4")
@@ -959,6 +975,7 @@ class TestCapturedOutputIsBounded:
             ["pdflatex"], cwd=project, env={}, timeout=5, operation="compile"
         )
         assert code != 0, "a stopped compiler must never read as a success"
+        assert code == latex.OUTPUT_LIMIT_EXIT >= 2, "bibtex's warning exit 1 would pass"
         assert output.startswith("o" * 10 + "e" * 3)
         assert output.endswith(latex.OUTPUT_LIMIT_NOTE)
         assert app_ctx.audit.rows[-1]["outcome"] == "failure"
@@ -1326,25 +1343,27 @@ class TestSandboxRefusalIsReportedNotSwallowed:
         assert result.log == ""
 
     @pytest.mark.asyncio
-    async def test_the_refusal_is_not_bypassed(self, project: Path, fake_host) -> None:
+    @pytest.mark.parametrize("windows", [True, False])
+    async def test_the_refusal_is_not_bypassed(
+        self, project: Path, fake_host, monkeypatch: pytest.MonkeyPatch, windows: bool
+    ) -> None:
         """The strict-mode spawn is still requested — no silent downgrade on refusal.
 
-        A ``no_backend`` refusal of the masked spawn is asked for once more without
-        the masks, still at ``strict``, and the gateway's own chokepoint refuses it
-        again unless the operator opted in; any other refusal is final at once."""
+        On Windows a ``no_backend`` refusal of the masked spawn is asked for once
+        more without the masks, still at ``strict``, and the gateway's own
+        chokepoint refuses it again unless the operator opted in. Elsewhere the
+        masked ask is the only one."""
+        monkeypatch.setattr(latex.platform_compat, "IS_WINDOWS", windows)
         fake_host.sandbox.refuse = fakehost.SandboxUnavailableError("denied", kind="no_backend")
         with mock.patch.object(
             latex, "find_compiler", mock.AsyncMock(return_value="/usr/bin/pdflatex")
         ):
             result = await latex.compile_project(project, "main.tex")
         assert result.ok is False
-        assert len(fake_host.sandbox.calls) == 2
+        asked = [True, False] if windows else [True]
         # `strict`, not a weaker tier chosen to make the spawn succeed.
-        assert [call.mode for call in fake_host.sandbox.calls] == ["strict", "strict"]
-        assert [call.kwargs["hide_data_home_secrets"] for call in fake_host.sandbox.calls] == [
-            True,
-            False,
-        ]
+        assert [call.mode for call in fake_host.sandbox.calls] == ["strict"] * len(asked)
+        assert [call.kwargs["hide_data_home_secrets"] for call in fake_host.sandbox.calls] == asked
 
 
 class TestTheCompileLinkScanRefusesJunctionsToo:

@@ -1007,6 +1007,46 @@ class TestProvisionSync:
         assert _first_tick(300, 1000) == (300, 1000)
         assert _first_tick(5000, 1000) == (1000, 1000), "progress must never pass the pin"
 
+    def test_a_complete_download_reads_as_verifying_until_the_pins_are_checked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every byte written while the host still checks the sha256 and size is the
+        ``verifying`` state the UI names; a job in any other state is left alone."""
+        folder = tmp_path / "work"
+        folder.mkdir()
+        (folder / ".staging.kc-dl").write_bytes(b"x" * 1000)
+        monkeypatch.setattr(tectonic, "_PROGRESS_POLL_SECS", 0.01)
+        for start, expected in (
+            (tectonic.STATE_DOWNLOADING, tectonic.STATE_VERIFYING),
+            (tectonic.STATE_ERROR, tectonic.STATE_ERROR),
+        ):
+            tectonic.reset_provision_state()
+            tectonic._set_state(start, attempt=2)
+            ticked = tectonic.threading.Event()
+            real_set_progress = tectonic._set_progress
+
+            def _record(done_bytes: int, total_bytes: int, _ticked=ticked) -> None:
+                real_set_progress(done_bytes, total_bytes)
+                _ticked.set()
+
+            monkeypatch.setattr(tectonic, "_set_progress", _record)
+            done = tectonic.threading.Event()
+            poller = tectonic.threading.Thread(
+                target=tectonic._poll_progress, args=(folder, 1000, done), daemon=True
+            )
+            poller.start()
+            try:
+                assert ticked.wait(10), "the poller never published progress"
+                for _ in range(1000):
+                    if tectonic.provision_state()["state"] == expected:
+                        break
+                    tectonic.time.sleep(0.01)  # flake-ok: bounded poll of a worker thread's state
+            finally:
+                done.set()
+                poller.join(timeout=10)
+            state = tectonic.provision_state()
+            assert (state["state"], state["attempt"]) == (expected, 2)
+
 
 class TestBackgroundProvisioning:
     def test_runs_on_a_daemon_thread_and_resets_the_compiler_cache(

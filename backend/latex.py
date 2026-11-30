@@ -3,8 +3,8 @@
 Compilation is the app's one genuinely expensive operation: a paper with a
 bibliography needs four compiler passes and can take tens of seconds. The
 gateway runs everything on ONE asyncio loop, so **nothing here may block it** —
-every child process is spawned with :func:`asyncio.create_subprocess_exec` and
-awaited, and the two synchronous filesystem helpers (compiler discovery, the
+every child process is spawned through the backend SDK's ``run_sandboxed_async``
+and awaited, and the two synchronous filesystem helpers (compiler discovery, the
 ``.bst``/``.bib`` search-path walk) are offloaded with :func:`asyncio.to_thread`
 by their callers in this module.
 
@@ -109,6 +109,11 @@ OUTPUT_LIMIT_NOTE = (
 
 #: The gateway's refusal kind for a host with no sandbox backend.
 NO_BACKEND = "no_backend"
+
+#: The exit code `_run` reports for a pass the gateway stopped at the output cap. 2,
+#: not 1: bibtex exits 1 for warnings, which the compile tolerates, and 2 is its
+#: "could not proceed" tier, which fails the compile on every pass.
+OUTPUT_LIMIT_EXIT = 2
 
 
 #: Cap on parsed diagnostics returned to the client. A broken preamble can emit
@@ -322,14 +327,20 @@ async def _spawn(
     ceilings in-sandbox code reads by design: hiding one makes it resolve to the
     permissive default, which removes the ceiling rather than protecting it.
 
-    A host with no sandbox backend (Windows has none) cannot carry those masks,
-    so the gateway refuses the masked spawn with kind ``no_backend``. The compile
-    is then asked for ONCE more without them, and the gateway's own chokepoint
-    decides: it refuses again, unless the operator turned on
-    ``agent.sandbox_allow_unsandboxed_exec``, the documented setting for running
-    children on such a host, in which case the compiler runs as every other child
-    on that host does. Nothing runs that the operator's own setting does not
-    allow, and the retry is never taken for any other refusal.
+    Windows has no sandbox backend, so it cannot carry those masks, and the
+    gateway refuses the masked spawn with kind ``no_backend``. On Windows only, the
+    compile is then asked for ONCE more without them, and the gateway's own
+    chokepoint decides: it refuses again, unless the operator's
+    ``agent.sandbox_allow_unsandboxed_exec`` (the documented setting for running
+    children on such a host) allows it, in which case the compiler runs as every
+    other child on that host does. Nothing runs that the operator's own setting
+    does not allow, and no other refusal is retried.
+
+    The retry is Windows-only because only there is "no backend" a fixed fact. On
+    Linux and macOS the gateway also answers ``no_backend`` when its backend probe
+    fails for a moment (it does not cache that failure), so an unmasked second
+    ask could meet a probe that now succeeds and run the compiler sandboxed but
+    WITHOUT the data home's masks. There the refusal stands.
     """
     run = functools.partial(
         _host.run_sandboxed_async,
@@ -343,7 +354,7 @@ async def _spawn(
     try:
         return await run(hide_data_home_secrets=True)
     except SandboxUnavailableError as exc:
-        if exc.kind != NO_BACKEND:
+        if exc.kind != NO_BACKEND or not platform_compat.IS_WINDOWS:
             raise
         _audit(
             operation,
@@ -385,7 +396,8 @@ async def _run(
     The output each pipe keeps is capped at :data:`MAX_CAPTURED_OUTPUT_BYTES`: a
     ``.tex`` decides how much the compiler prints (``\\message`` in a loop,
     ``\\tracingall``), so a child past the cap is stopped and what was kept is
-    returned as a failed pass with a closing note, never buffered without a bound.
+    returned with :data:`OUTPUT_LIMIT_EXIT` and a closing note, a failed pass for
+    the compiler and for bibtex alike, never buffered without a bound.
 
     ``gitops`` keeps the standard mode on purpose — pushing over SSH is the one
     place the key material is the point.
@@ -415,7 +427,7 @@ async def _run(
     except OutputLimitExceeded as exc:
         _audit(operation, argv[0], "failure", error=f"output over {exc.limit} bytes")
         kept = _decode(exc.stdout) + _decode(exc.stderr)
-        return 1, kept + "\n" + OUTPUT_LIMIT_NOTE
+        return OUTPUT_LIMIT_EXIT, kept + "\n" + OUTPUT_LIMIT_NOTE
     except OSError as exc:
         _audit(operation, argv[0], "failure", error=str(exc))
         raise

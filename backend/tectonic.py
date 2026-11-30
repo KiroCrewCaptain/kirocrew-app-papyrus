@@ -394,6 +394,13 @@ def _set_state(state: str, *, error: str = "", attempt: int | None = None) -> No
             _state.attempt = attempt
 
 
+def _set_state_if(current: str, state: str) -> None:
+    """Move the job from *current* to *state*, keeping its attempt; else leave it."""
+    with _state_lock:
+        if _state.state == current:
+            _state.state = state
+
+
 def _set_progress(downloaded: int, total: int) -> None:
     with _state_lock:
         _state.bytes_downloaded = downloaded
@@ -690,13 +697,18 @@ def _download_to(asset: TectonicAsset, archive: Path, root: Path | None = None) 
 
     The download reports no progress, so the line the UI shows is refreshed from
     the size of the files in *archive*'s folder, the private unpack tree this
-    install created and the only writer of which is this download.
+    install created and the only writer of which is this download; once every byte
+    is there, the state reads ``verifying`` while the host checks the pins.
+
+    The destination is relative to the bound context's data directory, the one
+    ``ctx.verified_download`` writes into, whatever *root* the caller named; an
+    *archive* outside it is refused before anything is fetched.
     """
+    del root  # the host writes into the bound context's data directory only
     url = resolve_url(asset)
-    data = store.data_dir(root)
     try:
-        dest = archive.relative_to(data).as_posix()
-    except ValueError:
+        dest = archive.relative_to(_host.data_dir()).as_posix()
+    except (ValueError, RuntimeError):
         return False, f"Tectonic {asset.name}: the download folder is outside the app's data"
     _set_progress(0, asset.size)
     done = threading.Event()
@@ -733,6 +745,8 @@ def _poll_progress(folder: Path, total: int, done: threading.Event) -> None:
             continue
         if not done.is_set():
             _set_progress(min(written, total), total)
+            if written >= total:
+                _set_state_if(STATE_DOWNLOADING, STATE_VERIFYING)
 
 
 def _install_binary(source_fd: int, target: Path) -> None:

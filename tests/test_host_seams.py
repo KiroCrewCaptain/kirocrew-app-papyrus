@@ -156,7 +156,11 @@ class TestSandboxTranslation:
         fake_host.sandbox.result = (0, b"", b"")
         await latex._run(["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile")
         await gitops._git(["status"], cwd=repo)
-        hidden = {call.argv[0]: call.kwargs.get("hide_data_home_secrets") for call in fake_host.sandbox.calls}
+        hidden = {
+            call.argv[0]: call.kwargs.get("hide_data_home_secrets")
+            for call in fake_host.sandbox.calls
+            if call.argv[:2] != ["git", "config"]
+        }
         assert hidden == {"pdflatex": True, "git": False}
         assert not any("extra_hidden_dirs" in call.kwargs for call in fake_host.sandbox.calls)
 
@@ -171,11 +175,20 @@ class TestSandboxTranslation:
 # ── a host with no sandbox backend ──────────────────────────────────────────
 
 
+@pytest.fixture()
+def on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The compile's platform branch reads Windows, whatever host runs the test."""
+    monkeypatch.setattr(latex.platform_compat, "IS_WINDOWS", True)
+
+
 @pytest.mark.asyncio
 class TestNoBackendFallback:
-    """The masked compile is refused where no backend can carry the masks; it is
-    asked for once more without them, and the host's own chokepoint decides."""
+    """On Windows the masked compile is refused, as no backend can carry the masks;
+    it is asked for once more without them, and the host's own chokepoint decides.
+    On Linux and macOS the refusal stands: there a ``no_backend`` answer can come
+    from a momentary probe failure, and a second ask could run unmasked."""
 
+    @pytest.mark.usefixtures("on_windows")
     async def test_a_no_backend_refusal_is_retried_once_without_the_masks(
         self, fake_host: FakeHost, app_ctx: FakeCtx, repo: Path
     ) -> None:
@@ -191,6 +204,7 @@ class TestNoBackendFallback:
         assert outcomes[0][0] == "denied" and "no_backend" in outcomes[0][1]
         assert outcomes[-1] == ("ok", "")
 
+    @pytest.mark.usefixtures("on_windows")
     async def test_a_second_refusal_is_reported_and_not_retried_again(
         self, fake_host: FakeHost, app_ctx: FakeCtx, repo: Path
     ) -> None:
@@ -201,6 +215,7 @@ class TestNoBackendFallback:
         assert len(fake_host.sandbox.calls) == 2
         assert [r["outcome"] for r in app_ctx.audit.rows] == ["denied", "denied"]
 
+    @pytest.mark.usefixtures("on_windows")
     @pytest.mark.parametrize("kind", ["transient", "host_missing", "eperm"])
     async def test_any_other_refusal_is_never_retried(
         self, fake_host: FakeHost, repo: Path, kind: str
@@ -209,6 +224,18 @@ class TestNoBackendFallback:
         with pytest.raises(_host.SandboxUnavailableError):
             await latex._run(["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile")
         assert len(fake_host.sandbox.calls) == 1
+
+    async def test_off_windows_a_no_backend_refusal_is_final(
+        self, fake_host: FakeHost, app_ctx: FakeCtx, repo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The masked ask is the only ask: the compile never runs without the masks."""
+        monkeypatch.setattr(latex.platform_compat, "IS_WINDOWS", False)
+        fake_host.sandbox.refuse_masked = HostSandboxError("probe failed", kind="no_backend")
+        fake_host.sandbox.result = (0, b"typeset", b"")
+        with pytest.raises(_host.SandboxUnavailableError, match="probe failed"):
+            await latex._run(["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile")
+        assert [c.kwargs["hide_data_home_secrets"] for c in fake_host.sandbox.calls] == [True]
+        assert [r["outcome"] for r in app_ctx.audit.rows] == ["denied"]
 
     async def test_the_compile_route_reports_the_final_refusal_as_a_sandbox_error(
         self, fake_host: FakeHost, tmp_path: Path
