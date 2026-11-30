@@ -68,7 +68,6 @@ from pathlib import Path
 
 from . import _compat as platform_compat
 from . import _host, store
-from ._host import asset_downloader, pinned_fs
 
 logger = logging.getLogger("kirocrew.app.papyrus")
 
@@ -88,8 +87,9 @@ logger = logging.getLogger("kirocrew.app.papyrus")
 #:     BASE=https://github.com/tectonic-typesetting/tectonic/releases/download/tectonic%400.17.0
 #:     curl -sL -o "$ASSET" "$BASE/$ASSET" && shasum -a 256 "$ASSET"
 #:
-#: Asset sizes were cross-checked against the GitHub release API and one asset
-#: was re-downloaded to confirm the digest reproduces byte-for-byte.
+#: Each digest and exact size equals the asset's ``digest`` and ``size`` in the
+#: GitHub release API for this tag, and one asset was re-downloaded to confirm
+#: the digest reproduces byte-for-byte.
 TECTONIC_RELEASE_TAG = "tectonic@0.17.0"
 
 #: Human-readable compiler version, for the UI and the audit trail. Derived from
@@ -97,8 +97,22 @@ TECTONIC_RELEASE_TAG = "tectonic@0.17.0"
 #: an unverified download to find out what it is.
 TECTONIC_VERSION = "0.17.0"
 
+#: Where the upstream release publishes each asset. Provenance only: a GitHub
+#: release asset answers with a redirect to another host, and the gateway's
+#: verified download follows a redirect only on the same host, so the bytes are
+#: fetched from :data:`_MIRROR_URL_TEMPLATE` instead.
 _RELEASE_URL_TEMPLATE = (
     "https://github.com/tectonic-typesetting/tectonic/releases/download/{tag}/{asset}"
+)
+
+#: Byte-identical copies of the pinned assets, served directly (no redirect) by
+#: ``raw.githubusercontent.com`` from one commit of a mirror repository, so the
+#: url names exactly one tree. The mirror is a locator like the tag: the sha256
+#: and exact size below are the trust anchor, and a byte that differs from the
+#: upstream release is refused before anything is installed.
+_MIRROR_URL_TEMPLATE = (
+    "https://raw.githubusercontent.com/KiroCrewCaptain/kirocrew-tectonic-mirror/"
+    "9034d12542cb147cdc63c0c978932bbd5b85f544/tectonic-{version}/{asset}"
 )
 
 _ARCH_X86_64 = "x86_64"
@@ -113,10 +127,11 @@ _ZIP_SUFFIX = ".zip"
 
 @dataclass(frozen=True)
 class TectonicAsset:
-    """One platform's release artifact: the published file name and its sha256."""
+    """One platform's release artifact: its published name, sha256 and exact size."""
 
     name: str
     sha256: str
+    size: int
 
     @property
     def is_zip(self) -> bool:
@@ -125,7 +140,12 @@ class TectonicAsset:
 
     @property
     def url(self) -> str:
-        """The download URL. The tag carries an ``@``, so it is percent-encoded."""
+        """The download URL: the asset's copy on the mirror."""
+        return _MIRROR_URL_TEMPLATE.format(version=TECTONIC_VERSION, asset=self.name)
+
+    @property
+    def release_url(self) -> str:
+        """Where the upstream release publishes the asset. The tag carries an ``@``."""
         return _RELEASE_URL_TEMPLATE.format(
             tag=urllib.parse.quote(TECTONIC_RELEASE_TAG, safe=""), asset=self.name
         )
@@ -143,22 +163,27 @@ _ASSETS: dict[tuple[str, str], TectonicAsset] = {
     (_PLATFORM_DARWIN, _ARCH_AARCH64): TectonicAsset(
         "tectonic-0.17.0-aarch64-apple-darwin.tar.gz",
         "a3f1cac7c5678f01661a92212f58480ae3b0634115d880dbc59e2953ded45667",
+        21704674,
     ),
     (_PLATFORM_DARWIN, _ARCH_X86_64): TectonicAsset(
         "tectonic-0.17.0-x86_64-apple-darwin.tar.gz",
         "7c90ef5b6ddb1eb1937e4337add5237b79338e4b9676459fa91187d24d6cdf80",
+        21790177,
     ),
     (_PLATFORM_LINUX, _ARCH_X86_64): TectonicAsset(
         "tectonic-0.17.0-x86_64-unknown-linux-musl.tar.gz",
         "8533d07f9ccbd7a65824b9e0459041bca34af1eb33daba48f59215593753a3b7",
+        10151914,
     ),
     (_PLATFORM_LINUX, _ARCH_AARCH64): TectonicAsset(
         "tectonic-0.17.0-aarch64-unknown-linux-musl.tar.gz",
         "b10954a95404f3ab2328d2fa59a5ebab8e657f893fab096f98be8db7c0c979b8",
+        9926834,
     ),
     (_PLATFORM_WINDOWS, _ARCH_X86_64): TectonicAsset(
         "tectonic-0.17.0-x86_64-pc-windows-msvc.zip",
         "f61ce51f0b0ade1015b7de7ef368541c5424e9756ecbd0d7af97d6d48030845f",
+        21060223,
     ),
 }
 
@@ -194,16 +219,14 @@ _MAX_MEMBER_BYTES = 256 * 1024 * 1024
 SKIP_DOWNLOAD_ENV = "KIROCREW_PAPYRUS_SKIP_TECTONIC_DOWNLOAD"
 
 #: Override the download URL for a mirrored or air-gapped deployment. Must be
-#: ``https://``; the platform's pinned sha256 still has to match, so an override
-#: can only change WHERE the bytes come from, never WHICH bytes are accepted.
+#: ``https://`` and must answer with the file itself (a redirect is followed only
+#: on the same host); the platform's pinned sha256 and exact size still have to
+#: match, so an override can only change WHERE the bytes come from, never WHICH
+#: bytes are accepted.
 TECTONIC_URL_ENV = "KIROCREW_PAPYRUS_TECTONIC_URL"
 
-#: 22MB at >=40KB/s. A slower link fails and is retried with backoff.
-_HTTP_TIMEOUT_SECS = 600
-_HTTP_CHUNK_BYTES = 1 << 18
-#: Progress is republished about every 2MB so the UI can render a determinate bar
-#: without the status dict being rewritten on every 256KB chunk.
-_PROGRESS_EVERY_BYTES = 2 << 20
+#: How often the progress line is refreshed while a download runs.
+_PROGRESS_POLL_SECS = 0.5
 
 _DOWNLOAD_MAX_ATTEMPTS = 3
 _DOWNLOAD_BACKOFF_BASE_SECS = 5.0
@@ -579,7 +602,7 @@ def _open_inside(candidate: Path, root_real: str) -> int | None:
     the new link.
 
     So the order is inverted: open FIRST, then ask the kernel where the thing
-    already held open actually is (:func:`pinned_fs.fd_real_path` --
+    already held open actually is (the backend SDK's ``fd_real_path`` --
     ``/proc/self/fd``, ``F_GETPATH`` or ``GetFinalPathNameByHandleW``). A
     descriptor cannot be re-pointed, so that answer stays true for as long as it
     is held, and the caller installs FROM the descriptor rather than reopening
@@ -608,7 +631,7 @@ def _open_inside(candidate: Path, root_real: str) -> int | None:
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
-        real = pinned_fs.fd_real_path(fd)
+        real = _host.fd_real_path(fd)
         if real is None:
             return None  # cannot witness containment -> fail closed
         try:
@@ -631,7 +654,7 @@ def _open_inside(candidate: Path, root_real: str) -> int | None:
 
 
 def resolve_url(asset: TectonicAsset) -> str:
-    """Resolve the download URL: env override, else the pinned release URL.
+    """Resolve the download URL: env override, else the pinned asset's mirror URL.
 
     The override exists for mirrored/air-gapped deployments and must be
     ``https://`` — other schemes (``file://``, ``http://``) are refused so an
@@ -650,57 +673,78 @@ def resolve_url(asset: TectonicAsset) -> str:
     return asset.url
 
 
-def _download_to(asset: TectonicAsset, archive: Path) -> tuple[bool, str]:
-    """Fetch the artifact to *archive* through the shared verified downloader.
+def _download_to(asset: TectonicAsset, archive: Path, root: Path | None = None) -> tuple[bool, str]:
+    """Fetch the artifact to *archive* through the gateway's verified download.
 
-    Returns ``(ok, error)``. :func:`asset_downloader.download_to` streams the
-    bytes into a staging file beside *archive*, hashes them as they arrive, and
-    renames them onto *archive* only once the digest matches ``asset.sha256``. So
-    a mismatch leaves nothing at *archive*, and :func:`_extract` never sees
-    unverified bytes.
+    Returns ``(ok, error)``. ``ctx.verified_download`` (App Kit level 20) streams
+    the bytes into a staging file beside *archive*, in the app's own data
+    directory, and installs them at *archive* only once their sha256 and exact
+    length match ``asset.sha256`` and ``asset.size``. So a mismatch leaves nothing
+    at *archive*, and :func:`_extract` never sees unverified bytes. The url must
+    be https and answer with the file itself: a redirect is followed only on the
+    same host.
 
-    The shared function never raises. Its error string carries the exception
-    TYPE and a host-only url, never the exception text: ``InvalidURL`` and
-    ``HTTPError`` embed the url verbatim, and a mirror override may hold a
-    credential. That string lands in the persisted install state and on the
-    dashboard, so it must stay redacted.
+    The host's reason names a host and a local path, never the url's path or a
+    credential: a mirror override may hold one, and the reason lands in the
+    persisted install state and on the dashboard.
 
-    Cross-host redirects are allowed, but only to https. The pinned release url
-    is a constant in this file and 302s to GitHub's asset host; the override is
-    the operator's own environment. Both are shapes the shared module accepts
-    for ``allow_cross_host_redirects``, and the sha256 pin still decides.
+    The download reports no progress, so the line the UI shows is refreshed from
+    the size of the files in *archive*'s folder, the private unpack tree this
+    install created and the only writer of which is this download.
     """
     url = resolve_url(asset)
-    _set_progress(0, 0)
-    ok, error = asset_downloader.download_to(
-        archive,
-        url,
-        sha256=asset.sha256,
-        timeout_secs=_HTTP_TIMEOUT_SECS,
-        chunk_bytes=_HTTP_CHUNK_BYTES,
-        progress_every_bytes=_PROGRESS_EVERY_BYTES,
-        on_progress=_set_progress,
-        on_verifying=lambda: _set_state(STATE_VERIFYING),
-        allow_cross_host_redirects=True,
-        label=f"Tectonic {asset.name}",
+    data = store.data_dir(root)
+    try:
+        dest = archive.relative_to(data).as_posix()
+    except ValueError:
+        return False, f"Tectonic {asset.name}: the download folder is outside the app's data"
+    _set_progress(0, asset.size)
+    done = threading.Event()
+    poller = threading.Thread(
+        target=_poll_progress,
+        args=(archive.parent, asset.size, done),
+        name="kc-papyrus-tectonic-progress",
+        daemon=True,
     )
-    if not ok:
-        logger.warning("papyrus: Tectonic download failed: %s", error)
-        return False, f"Tectonic {asset.name}: {error}"
-    size = archive.stat().st_size
-    _set_progress(size, size)
+    poller.start()
+    try:
+        _host.verified_download(url, dest, sha256=asset.sha256, size=asset.size)
+    except _host.DownloadRefused as exc:
+        logger.warning("papyrus: Tectonic download failed: %s", exc)
+        return False, f"Tectonic {asset.name}: {exc}"
+    finally:
+        done.set()
+        poller.join(timeout=5)
+    _set_progress(asset.size, asset.size)
     return True, ""
+
+
+def _poll_progress(folder: Path, total: int, done: threading.Event) -> None:
+    """Publish the bytes written into *folder* so far until *done* is set."""
+    while not done.wait(_PROGRESS_POLL_SECS):
+        written = 0
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    with contextlib.suppress(OSError):
+                        if entry.is_file(follow_symlinks=False):
+                            written += entry.stat(follow_symlinks=False).st_size
+        except OSError:
+            continue
+        if not done.is_set():
+            _set_progress(min(written, total), total)
 
 
 def _install_binary(source_fd: int, target: Path) -> None:
     """Install the bytes behind *source_fd* atomically and make them executable.
 
-    Staged inside the TARGET directory so ``os.replace`` is a same-filesystem
-    rename, and named per-process so two concurrent installs cannot interleave
-    writes into one staging file. The mode is applied BEFORE the rename, so the
-    binary is never observable at its final path without its exec bit -- a
-    half-installed compiler that "looks valid" is exactly the state
-    :func:`binary_installed` must never see.
+    Through the backend SDK's ``atomic_write``: the bytes go into a temp file
+    created ``O_EXCL`` under a random name beside *target* (same filesystem, so the
+    rename is atomic), the mode is applied BEFORE the one rename, so the binary is
+    never observable at its final path without its exec bit -- a half-installed
+    compiler that "looks valid" is exactly the state :func:`binary_installed` must
+    never see -- and a failed write leaves no temp behind. The random name is what
+    keeps a link planted at a predictable staging name from redirecting the write.
 
     The source is a DESCRIPTOR, not a path, and that is the whole point. Moving
     the located path by name re-resolves it: the file that is validated and the
@@ -708,54 +752,16 @@ def _install_binary(source_fd: int, target: Path) -> None:
     writer who retargets the unpack tree between them has an arbitrary file
     promoted onto the path papyrus executes. A descriptor cannot be re-pointed,
     so the bytes copied here are exactly the bytes :func:`_open_inside`
-    witnessed inside the tree. The cost is a copy instead of a rename, once, for
-    an artifact that was just downloaded over the network.
-
-    The staging write itself is the symmetric hazard: ``.{target}.<pid>.tmp`` is
-    a predictable name in a directory a local writer may reach, so a link
-    planted there before the write would send ~50MB of Tectonic bytes into an
-    arbitrary host file and then take its mode. The create therefore goes
-    through :func:`asset_downloader.open_staging_nofollow`, the downloader's
-    no-follow-create primitive: it removes whatever is at the name (a link AS a
-    link, never followed), creates it ``O_CREAT | O_EXCL | O_NOFOLLOW``, and
-    compares the descriptor to the name so a planted link is refused on Windows
-    too. The exec mode is applied with ``platform_compat.fchmod_safe`` THROUGH
-    that descriptor (a no-op on Windows, which has no POSIX perms), not ``chmod``
-    on the name, so the file that is marked executable is the file the bytes
-    were written to.
-
-    The rename is by name, so it goes through
-    :func:`asset_downloader.install_verified`: after the rename the installed
-    name is reopened no-follow and compared to the identity of the descriptor
-    the bytes were written through. A file swapped in at the staging name
-    between the write and the rename is removed and refused, never installed.
-    On POSIX the staging descriptor stays open across that check so its inode
-    cannot be reused; Windows will not rename a file with an open handle, so
-    there it is closed first (NTFS file ids carry a reuse sequence number).
+    witnessed inside the tree. The cost is one read into memory instead of a
+    rename, once, for an artifact :data:`_MAX_MEMBER_BYTES` bounds.
     """
     target.parent.mkdir(parents=True, exist_ok=True)
-    staging_name = f".{target.name}.{os.getpid()}.tmp"
-    staging = target.parent / staging_name
-    where = asset_downloader.TargetDir(target.parent)
-    try:
-        os.lseek(source_fd, 0, os.SEEK_SET)
-        out = asset_downloader.open_staging_nofollow(where, staging_name)
-        try:
-            with os.fdopen(os.dup(source_fd), "rb", closefd=True) as source:
-                shutil.copyfileobj(source, out)
-            out.flush()
-            platform_compat.fchmod_safe(out.fileno(), _BINARY_MODE)
-            verified = asset_downloader.file_identity(os.fstat(out.fileno()))
-            if not platform_compat.IS_POSIX:
-                out.close()
-            asset_downloader.install_verified(
-                where, staging_name, target.name, verified=verified, restrict_to_owner=False
-            )
-        finally:
-            out.close()
-    finally:
-        if staging.exists():
-            staging.unlink(missing_ok=True)
+    os.lseek(source_fd, 0, os.SEEK_SET)
+    with os.fdopen(os.dup(source_fd), "rb", closefd=True) as source:
+        content = source.read(_MAX_MEMBER_BYTES + 1)
+    if len(content) > _MAX_MEMBER_BYTES:
+        raise OSError(f"{target.name} is larger than {_MAX_MEMBER_BYTES} bytes")
+    _host.atomic_write_bytes(target, content, mode=_BINARY_MODE)
 
 
 def _provision_once(root: Path | None) -> tuple[bool, str]:
@@ -782,7 +788,7 @@ def _provision_once(root: Path | None) -> tuple[bool, str]:
         return False, f"install failed: {exc}"
     archive = work / asset.name
     try:
-        ok, error = _download_to(asset, archive)
+        ok, error = _download_to(asset, archive, root)
         if not ok:
             return False, error
         _set_state(STATE_INSTALLING)

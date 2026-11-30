@@ -32,8 +32,7 @@ from helpers import GIT_MAINTENANCE_OFF_CONFIG
 
 from helpers import make_dir_link, requires_symlinks
 from backend import _host as sandbox
-from backend import _fs, gitops, store
-from helpers import UNALLOCATABLE_PID
+from backend import _fs, gitops, procio, store
 from helpers import await_until
 
 
@@ -534,170 +533,123 @@ class TestPull:
 
 @pytest.mark.asyncio
 class TestGitSpawn:
-    async def test_routes_through_the_sandbox_chokepoint(self, repo: Path) -> None:
+    async def test_routes_through_the_sandboxed_spawn(self, repo: Path, fake_host) -> None:
         """A repository's own hooks and config can execute code."""
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(return_value=(b"out", b""))
-        proc.returncode = 0
-        with mock.patch.object(
-            gitops, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ) as wrap, mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)
-        ):
-            code, out, _err = await gitops._git(["status"], cwd=repo)
-        assert wrap.called
+        fake_host.sandbox.result = (0, b"out", b"")
+        code, out, _err = await gitops._git(["status"], cwd=repo)
         assert (code, out) == (0, "out")
+        real = [c for c in fake_host.sandbox.calls if "status" in c.argv]
+        assert len(real) == 1
         # STANDARD here, unlike the LaTeX compiler's strict mode (see
         # `test_hides_credential_dirs_from_the_compiler`). Pushing over SSH is the
         # one place the key material is the point, so hiding `~/.ssh` would break
         # the feature rather than harden it. Pinned so the two modes cannot be
         # "made consistent" in the wrong direction.
-        assert wrap.call_args.kwargs.get("mode", "standard") == "standard"
+        assert real[0].mode == "standard"
+        assert real[0].kwargs["cwd"] == str(repo)
 
-    async def test_applies_a_resource_ceiling(self, repo: Path) -> None:
-        """Via ``create_subprocess_limited`` (limits applied post-exec).
-
-        A post-fork ``preexec_fn`` would fork the threaded gateway and run
-        Python in the child before exec — see ``test_spawn_preexec_guard``.
-        """
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(return_value=(b"", b""))
-        proc.returncode = 0
-        spawn = mock.AsyncMock(return_value=proc)
-        with mock.patch.object(
-            gitops, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ), mock.patch.object(gitops, "create_subprocess_limited", spawn):
+    async def test_the_app_starts_no_child_of_its_own(self, repo: Path, fake_host) -> None:
+        """The resource limits are the gateway's, applied after exec by the SDK's
+        spawn. A post-fork ``preexec_fn`` would fork the threaded gateway and run
+        Python in the child before exec, so the app never spawns git itself."""
+        fake_host.sandbox.result = (0, b"", b"")
+        spawn = mock.AsyncMock(side_effect=AssertionError("the app spawned git itself"))
+        with mock.patch("asyncio.create_subprocess_exec", spawn):
             await gitops._git(["status"], cwd=repo)
-        assert spawn.await_args is not None
-        assert "preexec_fn" not in spawn.await_args.kwargs
+        assert not spawn.called
+        assert all("preexec_fn" not in c.kwargs for c in fake_host.sandbox.calls)
 
-    async def test_disables_the_interactive_credential_prompt(self, repo: Path) -> None:
+    async def test_disables_the_interactive_credential_prompt(self, repo: Path, fake_host) -> None:
         """The gateway has no terminal, so a prompt would hang until the timeout."""
-        captured: dict[str, str] = {}
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(return_value=(b"", b""))
-        proc.returncode = 0
+        fake_host.sandbox.result = (0, b"", b"")
+        await gitops._git(["push"], cwd=repo)
+        env = next(c.kwargs["env"] for c in fake_host.sandbox.calls if "push" in c.argv)
+        assert env["GIT_TERMINAL_PROMPT"] == "0"
+        assert env["GIT_PROXY_COMMAND"] == "true"
 
-        async def spawn(*_args, **kwargs):  # noqa: ANN001
-            captured.update(kwargs["env"])
-            return proc
+    async def test_a_timeout_is_a_git_error(self, repo: Path, fake_host, app_ctx) -> None:
+        """Past the timeout the SDK kills the child's group and tree and raises
+        ``TimeoutExpired``; the call surfaces as a :class:`GitError`, never an empty
+        result."""
+        import subprocess
 
-        with mock.patch.object(
-            gitops, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ), mock.patch("asyncio.create_subprocess_exec", spawn):
-            await gitops._git(["push"], cwd=repo)
-        assert captured["GIT_TERMINAL_PROMPT"] == "0"
-
-    async def test_a_timeout_kills_the_process_tree_and_raises(self, repo: Path) -> None:
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(side_effect=asyncio.TimeoutError)
-        proc.wait = mock.AsyncMock(return_value=0)
-        proc.returncode = None
-        proc.pid = 9876
-        with mock.patch.object(
-            gitops, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ), mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)
-        ), mock.patch.object(
-            gitops.platform_compat, "kill_process_tree_async", mock.AsyncMock(return_value=True)
-        ) as kill:
-            with pytest.raises(gitops.GitError):
-                await gitops._git(["push"], cwd=repo, timeout=0.01)
-        assert kill.await_args is not None
-        assert kill.await_args.args[0] == 9876
+        fake_host.sandbox.result = subprocess.TimeoutExpired(["git"], 0.01)
+        with pytest.raises(gitops.GitError, match="timed out"):
+            await gitops._git(["push"], cwd=repo, timeout=0.01)
+        real = next(c for c in fake_host.sandbox.calls if "push" in c.argv)
+        assert real.kwargs["timeout"] == 0.01
+        assert app_ctx.audit.rows[-1]["outcome"] == "failure"
 
     @staticmethod
-    def _git_that_runs_until_killed(started: asyncio.Event) -> mock.AsyncMock:
-        """A git child whose output read blocks until the call is cancelled.
+    def _spawn_that_runs_until_cancelled(
+        started: asyncio.Event, cleaning: asyncio.Event, release: asyncio.Event, seen: list[str]
+    ):  # noqa: ANN205
+        """A ``run_sandboxed_async`` whose git runs until the caller is cancelled,
+        then kills and reaps it, shielded, as the SDK's does."""
 
-        The first ``communicate()`` is ``_git``'s read and never returns on its
-        own. Later calls are the reap after the kill, and return at once.
-        """
+        async def kill_and_reap() -> None:
+            cleaning.set()
+            await release.wait()
+            seen.append("killed")
 
-        async def read_then_drain() -> tuple[bytes, bytes]:
-            if not started.is_set():
-                started.set()
+        async def run(argv, **kwargs):  # noqa: ANN001, ANN003, ANN202
+            started.set()
+            try:
                 await asyncio.Event().wait()
-            return b"", b""
+            except asyncio.CancelledError:
+                cleanup = asyncio.ensure_future(kill_and_reap())
+                while not cleanup.done():
+                    try:
+                        await asyncio.shield(cleanup)
+                    except asyncio.CancelledError:
+                        continue
+                raise
 
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(side_effect=read_then_drain)
-        proc.kill = mock.Mock()
-        proc.returncode = None
-        proc.pid = UNALLOCATABLE_PID
-        return proc
+        return run
 
-    async def test_a_cancel_kills_the_process_tree(self, repo: Path) -> None:
+    async def test_a_cancel_reaches_the_spawn_and_propagates(self, repo: Path, fake_host) -> None:
         """Cancelling a git call must not orphan the git child.
 
         The child runs in its own session, so nothing else stops it once ``_git``
-        stops awaiting it. A cancel (app stop, gateway shutdown or restart) that
-        skipped the kill would leave a clone, pull or push running against a
-        remote with no deadline left.
+        stops awaiting it. A cancel (app stop, gateway shutdown or restart) must
+        reach the SDK's run, which kills and reaps the tree, and then propagate.
         """
-        started = asyncio.Event()
-        proc = self._git_that_runs_until_killed(started)
-        with mock.patch.object(
-            gitops, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ), mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)
-        ), mock.patch.object(
-            gitops.platform_compat, "kill_process_tree_async", mock.AsyncMock(return_value=True)
-        ) as kill:
-            task = asyncio.create_task(gitops._git(["pull"], cwd=repo, timeout=60))
-            await await_until(started, what="the git read starting")
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await await_until(task, what="the cancelled git call finishing")
-        assert kill.await_args is not None, "a cancelled git call left the child running"
-        assert kill.await_args.args[0] == UNALLOCATABLE_PID
-        assert proc.communicate.await_count >= 2, "the killed git child was not reaped"
+        started, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        seen: list[str] = []
+        release.set()
+        fake_host.set(
+            "run_sandboxed_async", self._spawn_that_runs_until_cancelled(started, cleaning, release, seen)
+        )
+        task = asyncio.create_task(gitops._git(["pull"], cwd=repo, timeout=60))
+        await await_until(started, what="the git call starting")
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await await_until(task, what="the cancelled git call finishing")
+        assert seen == ["killed"], "a cancelled git call left the child running"
 
-    async def test_a_second_cancel_cannot_skip_the_kill(self, repo: Path) -> None:
-        """A repeated cancel while the kill is in flight must not abandon it.
+    async def test_a_second_cancel_cannot_skip_the_kill(self, repo: Path, fake_host) -> None:
+        """A repeated cancel while the kill is in flight must not abandon it."""
+        started, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        seen: list[str] = []
+        fake_host.set(
+            "run_sandboxed_async", self._spawn_that_runs_until_cancelled(started, cleaning, release, seen)
+        )
+        task = asyncio.create_task(gitops._git(["pull"], cwd=repo, timeout=60))
+        await await_until(started, what="the git call starting")
+        task.cancel()
+        await await_until(cleaning, what="the cancel starting the kill")
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done(), "the second cancel abandoned the in-flight kill"
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await await_until(task, what="the cancelled git call finishing")
+        assert seen == ["killed"]
 
-        Shutdown can cancel a task more than once. If the kill were awaited
-        unshielded, the second cancel would land inside it and the child would
-        survive anyway.
-        """
-        started = asyncio.Event()
-        killing = asyncio.Event()
-        release_kill = asyncio.Event()
-
-        async def slow_kill(*_args: object) -> bool:
-            killing.set()
-            await release_kill.wait()
-            return True
-
-        proc = self._git_that_runs_until_killed(started)
-        with mock.patch.object(
-            gitops, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ), mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)
-        ), mock.patch.object(
-            gitops.platform_compat, "kill_process_tree_async", mock.AsyncMock(side_effect=slow_kill)
-        ) as kill:
-            task = asyncio.create_task(gitops._git(["pull"], cwd=repo, timeout=60))
-            await await_until(started, what="the git read starting")
-            task.cancel()
-            await await_until(killing, what="the cancel starting the kill")
-            task.cancel()
-            await asyncio.sleep(0)
-            assert not task.done(), "the second cancel abandoned the in-flight kill"
-            release_kill.set()
-            with pytest.raises(asyncio.CancelledError):
-                await await_until(task, what="the cancelled git call finishing")
-        assert kill.await_count == 1
-        assert proc.communicate.await_count >= 2, "the killed git child was not reaped"
-
-    async def test_a_missing_git_binary_is_a_clear_error(self, repo: Path) -> None:
-        with mock.patch.object(
-            gitops, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ), mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(side_effect=FileNotFoundError)
-        ):
-            with pytest.raises(gitops.GitError) as excinfo:
-                await gitops._git(["status"], cwd=repo)
+    async def test_a_missing_git_binary_is_a_clear_error(self, repo: Path, fake_host) -> None:
+        fake_host.sandbox.result = FileNotFoundError("git")
+        with pytest.raises(gitops.GitError) as excinfo:
+            await gitops._git(["status"], cwd=repo)
         assert "not installed" in str(excinfo.value)
 
 
@@ -718,30 +670,38 @@ class TestGitOutputIsBounded:
     pipe speed, inside the gateway's own process.
 
     `MAX_OUTPUT_CHARS` bounds what is DISPLAYED, not what is held. Same shape as the
-    compiler path in `latex`, and the same shared helper now fixes both.
+    compiler path in `latex`: both hand the SDK's spawn the one shared cap.
     """
 
-    async def test_run_drains_through_the_capped_reader(self) -> None:
-        """AST: the unit tests for `read_capped` live beside `latex`, so this pins the
-        WIRING — a bare `communicate()` here would pass every one of them."""
+    async def test_the_call_hands_the_spawn_the_cap(self, repo: Path, fake_host) -> None:
+        fake_host.sandbox.result = (0, b"", b"")
+        await gitops._git(["status"], cwd=repo)
+        real = next(c for c in fake_host.sandbox.calls if "status" in c.argv)
+        assert real.kwargs["max_output_bytes"] == procio.MAX_CAPTURED_OUTPUT_BYTES
+
+    async def test_output_past_the_cap_is_a_git_error(self, repo: Path, fake_host, app_ctx) -> None:
+        import fakehost
+
+        fake_host.sandbox.result = fakehost.OutputLimitExceeded(["git"], 10, b"x" * 10, b"")
+        with pytest.raises(gitops.GitError, match="printed more than 10 bytes"):
+            await gitops._git(["pull"], cwd=repo)
+        assert app_ctx.audit.rows[-1]["error"] == "output limit"
+
+    async def test_no_function_reads_a_pipe_itself(self) -> None:
+        """AST: the WIRING — a bare `communicate()` here would buffer both pipes with
+        no bound."""
         import ast
         import inspect
 
         tree = ast.parse(inspect.getsource(gitops))
         for fn in [n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef)]:
-            body = ast.dump(fn)
-            if "attr='communicate'" in body:
-                assert "read_capped" in body, (
-                    f"{fn.name} calls communicate() directly — that is the unbounded read"
-                )
+            assert "attr='communicate'" not in ast.dump(fn), fn.name
 
-    async def test_the_helper_is_shared_rather_than_duplicated(self) -> None:
-        """One implementation, so a fix to the drain logic cannot land in one caller
-        and miss the other — which is exactly how this bug survived in `gitops` after
-        being fixed in `latex`."""
-        from backend import latex, procio
+    async def test_the_cap_is_shared_rather_than_duplicated(self) -> None:
+        """One constant, so a change to the bound cannot land in one caller and miss
+        the other."""
+        from backend import latex
 
-        assert gitops.procio.read_capped is procio.read_capped
         assert latex.MAX_CAPTURED_OUTPUT_BYTES == procio.MAX_CAPTURED_OUTPUT_BYTES
 
 
@@ -791,13 +751,13 @@ class TestRepoConfigCannotExecuteCommands:
         `.git/config`. An override placed after would be silently inert."""
         captured: list[list[str]] = []
 
-        async def _fake_exec(*wrapped, **kwargs):  # noqa: ANN001, ANN202
+        async def _fake_exec(wrapped, **kwargs):  # noqa: ANN001, ANN202
             captured.append(list(wrapped))
             raise OSError("stop here")
 
         with mock.patch.object(
-            gitops, "sandboxed_spawn_argv", side_effect=lambda argv, *a, **k: (argv, {}, None)
-        ), mock.patch.object(gitops, "create_subprocess_limited", _fake_exec):
+            gitops, "run_sandboxed_async", _fake_exec
+        ):
             with pytest.raises(OSError):
                 await gitops._git(["status", "--porcelain"], cwd=Path("/tmp"))
 
@@ -924,15 +884,15 @@ class TestPackProgramsArePinnedForEveryRemote:
     async def test_the_pin_reaches_the_built_argv(self) -> None:
         captured: list[list[str]] = []
 
-        async def _fake_exec(*wrapped, **kwargs):  # noqa: ANN001, ANN202
+        async def _fake_exec(wrapped, **kwargs):  # noqa: ANN001, ANN202
             captured.append(list(wrapped))
             raise OSError("stop here")
 
         with mock.patch.object(
             gitops, "_pin_attributes_sync", lambda cwd: None
         ), mock.patch.object(
-            gitops, "sandboxed_spawn_argv", side_effect=lambda argv, *a, **k: (argv, {}, None)
-        ), mock.patch.object(gitops, "create_subprocess_limited", _fake_exec):
+            gitops, "run_sandboxed_async", _fake_exec
+        ):
             with pytest.raises(OSError):
                 await gitops._git(["push"], cwd=Path("/tmp"))
 
@@ -1051,15 +1011,15 @@ class TestGitProxyCannotExecuteACommand:
         # comment and can never fail.
         captured: list[list[str]] = []
 
-        async def _fake_exec(*wrapped, **kwargs):  # noqa: ANN001, ANN202
+        async def _fake_exec(wrapped, **kwargs):  # noqa: ANN001, ANN202
             captured.append(list(wrapped))
             raise OSError("stop here")
 
         with mock.patch.object(
             gitops, "_pin_attributes_sync", lambda cwd: None
         ), mock.patch.object(
-            gitops, "sandboxed_spawn_argv", side_effect=lambda argv, *a, **k: (argv, {}, None)
-        ), mock.patch.object(gitops, "create_subprocess_limited", _fake_exec):
+            gitops, "run_sandboxed_async", _fake_exec
+        ):
             with pytest.raises(OSError):
                 await gitops._git(["status"], cwd=Path("/tmp"))
 
@@ -1070,15 +1030,15 @@ class TestGitProxyCannotExecuteACommand:
     async def test_the_env_value_is_set_on_the_child(self) -> None:
         captured: list[dict[str, str]] = []
 
-        async def _fake_exec(*wrapped, **kwargs):  # noqa: ANN001, ANN202
+        async def _fake_exec(wrapped, **kwargs):  # noqa: ANN001, ANN202
             captured.append(dict(kwargs.get("env") or {}))
             raise OSError("stop here")
 
         with mock.patch.object(
             gitops, "_pin_attributes_sync", lambda cwd: None
         ), mock.patch.object(
-            gitops, "sandboxed_spawn_argv", side_effect=lambda argv, *a, **k: (argv, {}, None)
-        ), mock.patch.object(gitops, "create_subprocess_limited", _fake_exec):
+            gitops, "run_sandboxed_async", _fake_exec
+        ):
             with pytest.raises(OSError):
                 await gitops._git(["status"], cwd=Path("/tmp"))
 
@@ -1229,15 +1189,15 @@ class TestGitattributesCannotNameAProgram:
         caller can forget — an unpinned spawn is the whole vulnerability."""
         order: list[str] = []
 
-        async def _fake_exec(*wrapped, **kwargs):  # noqa: ANN001, ANN202
+        async def _fake_exec(wrapped, **kwargs):  # noqa: ANN001, ANN202
             order.append("spawn")
             raise OSError("stop here")
 
         with mock.patch.object(
             gitops, "_pin_attributes_sync", side_effect=lambda cwd: order.append("pin")
         ), mock.patch.object(
-            gitops, "sandboxed_spawn_argv", side_effect=lambda argv, *a, **k: (argv, {}, None)
-        ), mock.patch.object(gitops, "create_subprocess_limited", _fake_exec):
+            gitops, "run_sandboxed_async", _fake_exec
+        ):
             with pytest.raises(OSError):
                 await gitops._git(["status"], cwd=Path("/tmp"))
 
@@ -1319,10 +1279,10 @@ class TestSandboxRefusalIsReportedNotSwallowed:
 
     @pytest.mark.asyncio
     async def test_it_raises_the_typed_subclass(self, repo: Path) -> None:
-        boom = mock.Mock(
+        boom = mock.AsyncMock(
             side_effect=sandbox.SandboxUnavailableError("no backend", kind="no_backend")
         )
-        with mock.patch.object(gitops, "sandboxed_spawn_argv", boom):
+        with mock.patch.object(gitops, "run_sandboxed_async", boom):
             with pytest.raises(gitops.GitSandboxUnavailable) as caught:
                 await gitops.commit(repo, "msg")
         # A `GitError` subclass, so existing handlers still catch it — but its own

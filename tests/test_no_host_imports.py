@@ -1,13 +1,14 @@
-"""Only ``backend/_host.py`` reaches Kiro Crew, and only lazily.
+"""Only ``backend/_host.py`` reaches Kiro Crew, only lazily, and only its public SDK.
 
-The gateway's public surface for an app is the ``AppContext`` its hooks get and
-the structural route records the registry accepts. Papyrus also needs security
-controls no App Kit seam provides yet (the sandbox chokepoint, the
-sensitive-path gate, the verified downloader; see PORTING.md), and those are
-imported from the running gateway in ``_host.py`` alone, by name at call time,
-so a missing one refuses the operation instead of breaking the module load. No
-other backend module may import ``kiro_crew`` in any form, and ``_host.py`` has
-no top-level ``kiro_crew`` import.
+The gateway's public surface for an app is the ``AppContext`` its hooks get, the
+structural route records the registry accepts, and the backend SDK
+(``kiro_crew.apps.backend_sdk``): the sandboxed spawn, the sensitive-path gate,
+the pinned reader, the git config-hook scanner and the descriptor helpers the
+compiler and git need. ``_host.py`` reaches that package alone, by name at call
+time, so a missing name refuses the operation instead of breaking the module
+load, and it names no private ``kiro_crew`` module. No other backend module may
+import ``kiro_crew`` in any form, and ``_host.py`` has no top-level ``kiro_crew``
+import.
 """
 
 from __future__ import annotations
@@ -70,6 +71,11 @@ class TestNoHostImports(unittest.TestCase):
                 names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
                 self.assertFalse(any(n.split(".")[0] == "kiro_crew" for n in names), names)
         self.assertEqual(_host_imports(BACKEND / "_host.py"), [])
+
+    def test_the_host_shim_names_only_the_public_backend_sdk(self) -> None:
+        """A private module path (``kiro_crew.sandbox``, ``kiro_crew.hooks``, ...) moves
+        with the wheel; the backend SDK is the stable spelling of the same controls."""
+        self.assertEqual(sorted(set(_host_strings(BACKEND / "_host.py"))), ["kiro_crew.apps.backend_sdk"])
 
     def test_the_scan_sees_each_import_form(self) -> None:
         """The detector itself: every spelling it must catch is caught."""

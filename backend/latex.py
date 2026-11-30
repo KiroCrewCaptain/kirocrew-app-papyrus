@@ -16,10 +16,11 @@ Security notes that must not be relaxed:
   (the agent writes it, and a cloned repository supplies it wholesale). Tectonic
   does not enable shell escape unless asked (``-Z shell-escape``), and we never
   ask.
-* The compiler spawn is routed through the gateway's ``sandboxed_spawn_argv``
-  (see ``_host``) — the OS-level sandbox + credential-scrubbed env chokepoint —
-  and its ``create_subprocess_limited``, so a runaway macro expansion
-  gets a kernel-enforced ceiling instead of the host's whole memory.
+* The compiler spawn is routed through the backend SDK's ``run_sandboxed_async``
+  (see ``_host``) — the gateway's OS-level sandbox + credential-scrubbed env
+  chokepoint, with its resource limits applied after exec — so a runaway macro
+  expansion gets a kernel-enforced ceiling instead of the host's whole memory,
+  and the data home's secrets are hidden from it.
 * Every invocation is bounded by a wall-clock timeout and the process tree is
   killed on expiry, or when the run is cancelled.
 """
@@ -33,22 +34,15 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import time
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 from typing import Any
 
 from . import _compat as platform_compat
 from . import _host, procio, store, tectonic
-from ._host import (
-    SandboxUnavailableError,
-    create_subprocess_limited,
-    minimal_env,
-    sandboxed_spawn_argv,
-    shielded_prepare_off_loop,
-    subprocess_executor,
-)
+from ._host import OutputLimitExceeded, SandboxUnavailableError, minimal_env
 
 logger = logging.getLogger("kirocrew.app.papyrus")
 
@@ -106,6 +100,15 @@ MAX_LOG_CHARS = 20000
 
 #: Re-exported from `procio`, which owns the bound now that `gitops` shares it.
 MAX_CAPTURED_OUTPUT_BYTES = procio.MAX_CAPTURED_OUTPUT_BYTES
+
+#: Closes the log of a pass the gateway stopped at :data:`MAX_CAPTURED_OUTPUT_BYTES`.
+OUTPUT_LIMIT_NOTE = (
+    "Papyrus stopped the compiler: it printed more than 4 MB of output. "
+    "Look for a loop of \\message or \\typeout, or tracing left on."
+)
+
+#: The gateway's refusal kind for a host with no sandbox backend.
+NO_BACKEND = "no_backend"
 
 
 #: Cap on parsed diagnostics returned to the client. A broken preamble can emit
@@ -306,40 +309,49 @@ def _audit(operation: str, target: str, outcome: str, *, error: str = "") -> Non
     _host.audit(operation, outcome, resources=target[:200], error=error[:200] if error else "")
 
 
-def _sensitive_hidden_dirs() -> tuple[str, ...]:
-    """The read+write-blocked home paths, as absolute dirs to hide from the child.
+async def _spawn(
+    argv: list[str], *, cwd: Path, env: dict[str, str], timeout: float, operation: str
+) -> tuple[int, bytes, bytes]:
+    """One sandboxed compiler spawn, with the data home's secrets hidden.
 
-    Derived from the gateway's ``sensitive_home_dirs`` rather than listing leaves
-    here, so a path added to that floor is hidden from the compiler automatically.
-    That list is home-RELATIVE, and the sandbox's own ``_STRICT_DIRS`` are joined
-    to ``$HOME`` the same way, so this resolves them identically.
+    The compiler is asked for with ``hide_data_home_secrets``: every path of the
+    gateway's own secret list, at the default data home and the live one, is
+    hidden from the child, and only the four governance ceilings
+    (``security_policy.json``, ``profiles/``, ``admission_policy.json``,
+    ``computer_use.json``) stay readable to it, never writable. Those four are the
+    ceilings in-sandbox code reads by design: hiding one makes it resolve to the
+    permissive default, which removes the ceiling rather than protecting it.
 
-    Resolved per call, not cached at import: ``KIROCREW_HOME`` is set per test and
-    per dev instance, so a module-level snapshot would hide the wrong home.
+    A host with no sandbox backend (Windows has none) cannot carry those masks,
+    so the gateway refuses the masked spawn with kind ``no_backend``. The compile
+    is then asked for ONCE more without them, and the gateway's own chokepoint
+    decides: it refuses again, unless the operator turned on
+    ``agent.sandbox_allow_unsandboxed_exec``, the documented setting for running
+    children on such a host, in which case the compiler runs as every other child
+    on that host does. Nothing runs that the operator's own setting does not
+    allow, and the retry is never taken for any other refusal.
     """
-    home = os.path.expanduser("~")
-    rels = _host.sensitive_home_dirs()
-    paths = [os.path.join(home, rel) for rel in rels]
-    # RE-ANCHOR the data-home leaves under the LIVE data home as well.
-    #
-    # `sensitive_home_dirs()` returns paths relative to `$HOME`, so its `.kiro/crew/*`
-    # entries name the DEFAULT data home. With `KIROCREW_HOME` pointed elsewhere — a dev
-    # instance, a pod, an operator who moved it — the real `sel_hmac.key`,
-    # `token_signing.key`, `.local_secret` and `security_policy.json` live somewhere the
-    # list never mentions, so nothing hid them and a hostile `.tex` could
-    # `\verbatiminput` any of them into the rendered PDF. Verified: with a custom home,
-    # ZERO of the 52 entries covered it.
-    #
-    # Both are kept rather than swapping one for the other: the default location may
-    # still hold files from before the move, and hiding a path that does not exist is
-    # free (the launcher skips it, and a seatbelt rule for an absent path is inert).
-    data_home = str(_host.data_home())
-    prefix = f".kiro{os.sep}crew{os.sep}"
-    for rel in rels:
-        normalized = rel.replace("/", os.sep)
-        if normalized.startswith(prefix):
-            paths.append(os.path.join(data_home, normalized[len(prefix):]))
-    return tuple(dict.fromkeys(paths))
+    run = functools.partial(
+        _host.run_sandboxed_async,
+        argv,
+        mode="strict",
+        env=env,
+        cwd=cwd,
+        timeout=timeout,
+        max_output_bytes=MAX_CAPTURED_OUTPUT_BYTES,
+    )
+    try:
+        return await run(hide_data_home_secrets=True)
+    except SandboxUnavailableError as exc:
+        if exc.kind != NO_BACKEND:
+            raise
+        _audit(
+            operation,
+            argv[0],
+            "denied",
+            error="data-home masks need a sandbox backend (no_backend); asking once without them",
+        )
+    return await run()
 
 
 async def _run(
@@ -350,7 +362,8 @@ async def _run(
     Returns ``(returncode, combined_output)``. On timeout the whole process tree
     is killed and ``(-1, "")`` is returned — the caller reports a timeout rather
     than an empty success. On cancel the tree is killed too, then the cancel
-    propagates.
+    propagates (the backend SDK's ``run_sandboxed_async`` kills the child's
+    process group and its tree on both).
 
     ``mode="strict"``, NOT the ``"standard"`` default. Standard mode deliberately
     leaves ``~/.aws`` and ``~/.ssh`` readable so git-over-SSH and the AWS CLI keep
@@ -362,43 +375,24 @@ async def _run(
 
     Strict on its own is NOT enough. Its credential list covers third-party
     locations (``~/.aws``, ``~/.gnupg``, ``~/.config/gcloud``) plus
-    ``~/.kiro/crew/.env`` — but not the REST of KiroCrew's own trust root. The
-    gateway's ``.local_secret``, ``sel_hmac.key``, ``security_policy.json``,
-    ``profiles/`` and the other keystone files sit beside it, and TeX reads files:
+    ``~/.kiro/crew/.env`` — but not the REST of Kiro Crew's own secrets. The
+    gateway's ``.local_secret``, ``sel_hmac.key`` and the other keystone secrets
+    sit beside it, and TeX reads files:
     ``\\verbatiminput{~/.kiro/crew/.local_secret}`` would typeset the gateway's own
-    callback credential into the PDF. So :func:`_sensitive_hidden_dirs` adds the
-    read+write floor to ``extra_hidden_dirs``.
+    callback credential into the PDF. So :func:`_spawn` asks the gateway to hide
+    its whole secret list from the child, at the live data home too.
 
-    Hiding the data home WHOLESALE and re-exposing this app's subtree does not
-    work, and quietly does nothing: ``_hidden_path_contains_visible_path`` DROPS a
-    hidden entry that contains any ``extra_visible_dirs`` path, so naming the
-    project tree as visible would have cancelled the hiding altogether. The
-    entries are therefore the individual sensitive paths, which do not contain the
-    app's own data dir.
+    The output each pipe keeps is capped at :data:`MAX_CAPTURED_OUTPUT_BYTES`: a
+    ``.tex`` decides how much the compiler prints (``\\message`` in a loop,
+    ``\\tracingall``), so a child past the cap is stopped and what was kept is
+    returned as a failed pass with a closing note, never buffered without a bound.
 
     ``gitops`` keeps the standard mode on purpose — pushing over SSH is the one
     place the key material is the point.
-
-    The chokepoint itself is called OFF the loop. ``sandboxed_spawn_argv`` →
-    ``wrap_argv`` → ``detect_backend`` can cold-probe the sandbox backend with a
-    synchronous ``subprocess.run(..., timeout=5)``, and on macOS nothing warms
-    that cache first: ``prewarm_backend()`` returns early on non-Linux. So the
-    first compile of the gateway's lifetime would stall the single loop — every
-    chat session, cron tick and the liveness heartbeat — for up to five seconds.
-    Linux is safe by construction (``_probe_unshare`` refuses to probe on the loop
-    and defers to a thread), but the fix cannot be platform-conditional. Same form
-    and same reason as the gateway's other sandboxed spawns.
     """
     try:
-        wrapped, scrubbed, cleanup = await shielded_prepare_off_loop(
-            functools.partial(
-                sandboxed_spawn_argv,
-                argv,
-                "strict",
-                env=env,
-                extra_hidden_dirs=_sensitive_hidden_dirs(),
-            ),
-            executor=subprocess_executor(),
+        returncode, stdout, stderr = await _spawn(
+            argv, cwd=cwd, env=env, timeout=timeout, operation=operation
         )
     except SandboxUnavailableError as exc:
         # Fail-closed is CORRECT here and is deliberately not bypassed: this
@@ -411,65 +405,26 @@ async def _run(
         #
         # So the refusal is reported, not bypassed: the caller maps it to a 422
         # carrying the sandbox layer's own remedy text, which names the
-        # `agent.sandbox_allow_unsandboxed_exec` opt-in that
-        # `docs/guides/windows-install.md` documents for exactly this host.
+        # `agent.sandbox_allow_unsandboxed_exec` opt-in that Kiro Crew's Windows
+        # install guide documents for exactly this host.
         _audit(operation, argv[0], "denied", error=f"sandbox unavailable ({exc.kind})")
         raise
-    proc: asyncio.subprocess.Process | None = None
-    try:
-        # `create_subprocess_limited`, not `create_subprocess_exec` +
-        # `preexec_fn`: a post-fork preexec forks the threaded gateway and runs
-        # Python in the child before exec. The shim applies the same limits
-        # AFTER exec, where the process is single-threaded.
-        proc = await create_subprocess_limited(
-            *wrapped,
-            cwd=str(cwd),
-            env=scrubbed,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=platform_compat.IS_POSIX,
-            creationflags=platform_compat.CREATE_NEW_PROCESS_GROUP,
-        )
-        stdout, stderr = await asyncio.wait_for(
-            procio.read_capped(proc, MAX_CAPTURED_OUTPUT_BYTES), timeout=timeout
-        )
-    except asyncio.TimeoutError:
-        if proc is not None and proc.returncode is None:
-            try:
-                await platform_compat.kill_process_tree_async(
-                    proc.pid, platform_compat.SIGKILL
-                )
-            except (ProcessLookupError, OSError, ValueError):
-                logger.debug("papyrus: %s already gone before kill", operation)
-            # Reap so the child is not left a zombie holding its pipes.
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=5)
-            except asyncio.TimeoutError:  # pragma: no cover - defensive
-                logger.warning("papyrus: %s did not exit after SIGKILL", operation)
+    except subprocess.TimeoutExpired:
         _audit(operation, argv[0], "failure", error=f"timeout after {timeout}s")
         return -1, ""
-    except asyncio.CancelledError:
-        # The child runs in its own session, so once this coroutine stops
-        # awaiting it nothing else will stop it: no timeout is left.
-        # kill_and_reap shields the kill, so a repeated cancel cannot skip it.
-        if proc is not None and proc.returncode is None:
-            await platform_compat.kill_and_reap(proc)
-        raise
+    except OutputLimitExceeded as exc:
+        _audit(operation, argv[0], "failure", error=f"output over {exc.limit} bytes")
+        kept = _decode(exc.stdout) + _decode(exc.stderr)
+        return 1, kept + "\n" + OUTPUT_LIMIT_NOTE
     except OSError as exc:
         _audit(operation, argv[0], "failure", error=str(exc))
         raise
-    finally:
-        if cleanup:
-            # Off the loop like the spawn itself. One unlink is a small syscall, but
-            # the rule is about the shape, not the size: an inline syscall here is
-            # what the AST guard in tests/test_routes.py refuses, and exempting
-            # "small" ones is how the next one gets in.
-            await asyncio.get_running_loop().run_in_executor(
-                subprocess_executor(), partial(Path(cleanup).unlink, missing_ok=True)
-            )
-    _audit(operation, argv[0], "ok" if proc.returncode == 0 else "failure")
-    combined = (stdout or b"").decode("utf-8", "replace") + (stderr or b"").decode("utf-8", "replace")
-    return proc.returncode or 0, combined
+    _audit(operation, argv[0], "ok" if returncode == 0 else "failure")
+    return returncode, _decode(stdout) + _decode(stderr)
+
+
+def _decode(data: bytes) -> str:
+    return (data or b"").decode("utf-8", "replace")
 
 
 def parse_log(log_text: str) -> list[Diagnostic]:
@@ -654,9 +609,7 @@ async def compile_project(project: Path, main_file: str) -> CompileResult:
     tex = project / main_file
     # `is_file()` is a stat, so it is offloaded like every other syscall on this
     # path — see the AST guard in tests/test_routes.py.
-    if not await asyncio.get_running_loop().run_in_executor(
-        subprocess_executor(), tex.is_file
-    ):
+    if not await asyncio.to_thread(tex.is_file):
         return CompileResult(ok=False, log=f"{main_file} not found")
 
     compiler = await find_compiler()

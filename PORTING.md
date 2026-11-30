@@ -67,34 +67,68 @@ change here.
 | Absolute self-imports `from kiro_crew.apps.builtins.papyrus.backend import …` (`backend/routes.py:92`, `latex.py:43`, `gitops.py:36`, `tectonic.py:71`, `:935`) | Relative imports | Hook files load into a synthetic package (App Kit `manifest-reference.md`, "Importing your own modules"). |
 | Package `__init__.py` re-exporting `register_routes` (`__init__.py:14`) | Removed | Only the built-in boot loop reads it. |
 | `kiro_crew.slugs.refused_slug_char` / `SLUG_CHARS`, `kiro_crew.git_divergence` helpers, `kiro_crew.atomic_write.atomic_write` | `backend/slugs.py`, `gitops.divergence_count_args` / `parse_divergence_counts`, `backend/_fs.py` | Small and carrying no security decision, so restated (see gap 6). |
-| `kiro_crew.platform_compat` (`IS_WINDOWS`, `rmtree_force`, `strip_extended_length_prefix`, `fchmod_safe`, the kill helpers) | `backend/_compat.py` | The constants and file helpers are restated. The two process-tree kills use the gateway's own when it has them; the fallback signals only a group the child leads, never the gateway's. |
+| `kiro_crew.platform_compat` (`IS_WINDOWS`, `rmtree_force`, `strip_extended_length_prefix`, `fchmod_safe`, the kill helpers) | `backend/_compat.py` | The constants and the two file helpers are restated. No kill helper is: every child runs through the backend SDK's `run_sandboxed_async`, which kills its own process group and tree on a timeout or a cancel. |
 | `iconUrl` / `hero*` as absolute `/app-assets/papyrus/*.svg`, `screenshots` `/app-assets/…` (`app.json:66-73`) | `iconPath` / `hero*` / `screenshots` as repo-relative PNGs under `assets/` | A registry app's art is repo-relative, and the catalog's publish step refuses SVG for a non-builtin source. The PNGs were rendered from the built-in SVGs (kept beside them): the icon at 512×512 on an opaque tile with `--ico-a` / `--ico-b` resolved to fixed colours, the heroes at 1200×675 and the detail heroes at 1200×288. |
 | `ui.pages` `[{"route": "/papyrus", "icon": "ScrollText"}]`, page compiled into the dashboard (`app.json:47-55`, `website/src/apps/builtinRegistry.ts:61`) | `ui.entry: "dist/index.mjs"` (a committed ESM bundle built from `ui/src/`), `ui.pages` `[{"route": "/apps/papyrus"}]`, no `icon` | An installed app ships its page as a bundle AppHost loads. The legacy `/papyrus` route and `ScrollText` glyph of an adopted record come from Kiro Crew's adoption pin, never from this manifest. |
 | App Store copy keys in the dashboard catalogs (`website/src/components/appstore/appManifest.ts:318-332`) | `l10n` block in `app.json` for the 11 non-English locales | The listing copy travels with the app. It is the `apps.papyrus.manifest` subtree of `ui/i18n/<locale>.json`, kept equal by a test. |
 | Skills under Kiro Crew's `builtin_skills/`, synced into every install | `skills/papyrus-*`, declared in `app.json` `skills` | An app's skills ship with the app. Two sentences changed, in `papyrus-writing` and `papyrus-diagnose-compilation`: they told the agent that the page recompiles when its turn ends, which is true only of the embedded panel (gap 1). They now tell it to ask the author to press Compile. |
 | No `minKiroCrewVersion` | `"minKiroCrewVersion": "0.12.0"` | The first Kiro Crew with App Kit level 1. |
 
-## Host controls without a seam: resolved from the gateway, fail closed
+## Host controls: the public backend SDK, fail closed
 
-Nothing in `backend/` but `_host.py` names `kiro_crew`, and `_host.py` imports it
-only lazily, by name, through one function (`_host._host_attr`;
-`tests/test_no_host_imports.py` pins both). These are security controls: copying
-them into this repository would leave a control that looks present and drifts
-from the one the gateway enforces. Each is looked up at the moment it is needed;
-when the gateway lacks it, the operation that needs it is **refused**, never run
-without it, and `register_routes` reports the reason through `ctx.health`.
+Nothing in `backend/` but `_host.py` names `kiro_crew`, and `_host.py` reaches only
+the public backend SDK, `kiro_crew.apps.backend_sdk` (App Kit `api-reference.md`,
+"Backend SDK"), lazily, by name, through one function (`_host._host_attr`;
+`tests/test_no_host_imports.py` pins all three). These are security controls:
+copying them into this repository would leave a control that looks present and
+drifts from the one the gateway enforces. Each SDK name is a delegate to the
+gateway's own control, looked up at the moment it is needed. Every name used was
+published by App Kit level 21 at the latest (`_host.HOST_SDK_LEVEL`), and the
+package's own `SDK_LEVEL` is checked too: below 21 the whole package reads as
+absent. When a name is missing, the operation that needs it is **refused**, never
+run without it, and `register_routes` reports the reason through `ctx.health`.
 
-| Built-in import | Where | Without it |
+| Built-in import | Here | Without it |
 |---|---|---|
-| `kiro_crew.sandbox.{sandboxed_spawn_argv, shielded_prepare_off_loop, create_subprocess_limited, SandboxUnavailableError}` | `backend/latex.py:47-52`, `backend/gitops.py:44-49` | Compile answers 422 `compiler_sandbox_unavailable`, git answers 422 `git_sandbox_unavailable`; nothing is spawned |
-| `kiro_crew.apps.registry.minimal_env`, `kiro_crew.security.sensitive_home_dirs`, `kiro_crew.config.loader.config_dir` | `backend/latex.py:44-45`, `:289`, `:316`, `:331` | The same compile refusal |
-| `kiro_crew.executors.subprocess_executor` | `backend/latex.py:46`, `backend/gitops.py:38` | The loop's default pool |
-| `kiro_crew.git_config_hooks.config_hook_disable_args_sandboxed_async` | `backend/gitops.py:39-42` | Git refused with "cannot check the repository's git hooks" |
-| `kiro_crew.security.is_sensitive_path` | `backend/store.py:46` | Every path is treated as sensitive (refused) |
-| `kiro_crew.hooks.safe_read_file_bytes_nolink` | `backend/store.py:45` | A `.papyrus.json` is unreadable, so no settings write proceeds |
-| `kiro_crew.asset_downloader`, `kiro_crew.pinned_fs.fd_real_path` | `backend/tectonic.py:70` | The one-click compiler install fails with its reason |
-| `kiro_crew.metrics.feature_usage.record_app_task` | `backend/routes.py:94`, `:845` | Nothing is counted (optional; a metric never fails a compile) |
-| `kiro_crew.platform_compat.{kill_process_tree_async, kill_and_reap}` | `backend/latex.py:434`, `:451`, `backend/gitops.py:505`, `:519` | `_compat`'s fallback (see above) |
+| `kiro_crew.sandbox.{sandboxed_spawn_argv, shielded_prepare_off_loop, create_subprocess_limited, SandboxUnavailableError}`, `kiro_crew.platform_compat.{kill_process_tree_async, kill_and_reap}`, `kiro_crew.executors.subprocess_executor` | `run_sandboxed_async` (with `max_output_bytes`), `SandboxUnavailableError`, `OutputLimitExceeded`: `backend/latex.py` `_spawn`, `backend/gitops.py` `_git` | Compile answers 422 `compiler_sandbox_unavailable`, git answers 422 `git_sandbox_unavailable`; nothing is spawned |
+| `kiro_crew.apps.registry.minimal_env` | `minimal_env`: `backend/latex.py` `_base_env` | The same compile refusal |
+| `kiro_crew.security.sensitive_home_dirs`, `kiro_crew.config.loader.config_dir` (the compiler's hidden list, at the default and the live data home) | `hide_data_home_secrets=True` on the compile's `run_sandboxed_async` (level 21) | The same compile refusal |
+| `kiro_crew.git_config_hooks.config_hook_disable_args_sandboxed_async` | `git_hook_disable_args_async`, `GitHookScanError`: `backend/gitops.py` `_git` | Git refused with "cannot check the repository's git hooks" |
+| `kiro_crew.security.is_sensitive_path` | `is_sensitive_path`: `backend/store.py` | Every path is treated as sensitive (refused) |
+| `kiro_crew.hooks.safe_read_file_bytes_nolink` | `read_bytes_nofollow`, `FileTooLargeError`: `backend/store.py` | A `.papyrus.json` is unreadable, so no settings write proceeds |
+| `kiro_crew.asset_downloader.download_to` | `ctx.verified_download` (level 20): `backend/tectonic.py` `_download_to` | The one-click compiler install fails with its reason |
+| `kiro_crew.asset_downloader.{TargetDir, open_staging_nofollow, file_identity, install_verified}`, `kiro_crew.pinned_fs.fd_real_path` | `atomic_write` (with `mode`), `fd_real_path`: `backend/tectonic.py` `_install_binary`, `_open_inside` | The same install failure |
+| `kiro_crew.metrics.feature_usage.record_app_task` | Removed | Kiro Crew retired the metric (kirodotdev/KiroCrew#39712), so nothing is counted |
+
+What the move changes for a user:
+
+- **The compiler may read the four governance ceilings.** `hide_data_home_secrets`
+  hides every path of the gateway's own secret list from the compile, at the
+  default and the live data home: the credential homes, `.env`, `.local_secret`,
+  `sel_hmac.key`, `token_signing.key`, the per-bridge tokens and the rest. It
+  leaves `security_policy.json`, `profiles/`, `admission_policy.json` and
+  `computer_use.json` readable to the compile, and never writable. The built-in's
+  own list hid those four as well; the gateway keeps them readable to every
+  sandboxed child on purpose, because hiding a ceiling makes it read as the
+  permissive default. They hold the operator's limits, not a secret.
+- **A host with no sandbox backend** (Windows has none) cannot carry those masks,
+  so the gateway refuses the masked compile with kind `no_backend`. Papyrus then
+  asks for the compile once more without the masks, and the gateway's own
+  chokepoint decides: it refuses again, as before, unless the operator turned on
+  `agent.sandbox_allow_unsandboxed_exec`, the setting Kiro Crew documents for
+  running children on such a host. The built-in's compile ran there under the same
+  rule. Any other refusal is final at once, and every refusal is an audit row.
+- **A child that floods its output is stopped.** The compiler and git keep at most
+  4 MB of each pipe (`procio.MAX_CAPTURED_OUTPUT_BYTES`); past it the gateway stops
+  the child, the compile reports a failed pass with what was kept and a note, and
+  git reports an error. Before, the excess was read and dropped.
+- **The managed compiler comes from a mirror.** A GitHub release asset answers with
+  a redirect to another host, and the verified download follows a redirect only on
+  the same host. The five pinned archives are served byte for byte from
+  `KiroCrewCaptain/kirocrew-tectonic-mirror` at one commit, through
+  `raw.githubusercontent.com`, and each is pinned by its sha256 and exact size,
+  which equal the upstream release's. `KIROCREW_PAPYRUS_TECTONIC_URL` still
+  overrides the url; it must serve the file itself.
 
 ## Remaining gaps
 
@@ -125,11 +159,9 @@ without it, and `register_routes` reports the reason through `ctx.health`.
      and the detail hero art shows one, because the listing copy and its 11
      translations are the built-in's (see "What carried over"). Update them in
      every locale when this gap is settled either way.
-2. **Sandboxed child processes.** The controls in the table above have no App
-   Kit seam. A generic `ctx.subprocess` (spawn an argv through the gateway's
-   chokepoint at a named sandbox mode, with the hidden-path floor, resource
-   limits and audit) plus `ctx.paths.is_sensitive` / a pinned reader and a
-   verified-download seam would remove every `kiro_crew` name from `_host.py`.
+2. **Sandboxed child processes.** Closed: every control in the table above is a
+   public backend SDK name or a context seam (App Kit level 21), so `_host.py`
+   names no private `kiro_crew` module.
 3. **Source editor.** The built-in used the dashboard's private Pierre editor
    (`website/src/apps/papyrus/PapyrusEditor.tsx:11`) with syntax colouring and
    inline markers. The SDK exposes no editor, so `ui/src/PapyrusEditor.tsx` is a
@@ -160,9 +192,9 @@ without it, and `register_routes` reports the reason through `ctx.health`.
 9. **Sidebar icon on a fresh install.** The `ScrollText` glyph and the `/papyrus`
    route are shown only for an adopted record (from Kiro Crew's pin). A fresh
    install lives at `/apps/papyrus` with the `iconPath` image.
-10. **Usage metric.** Kiro Crew counts Papyrus as an official app by name
-    (`src/kiro_crew/metrics/feature_usage.py:239`) and lists its skills
-    (`:195-199`); that list has to move to the catalog when the built-in goes.
+10. **Usage metric.** Kiro Crew retired its per-app task metric
+    (kirodotdev/KiroCrew#39712), so a compile counts nothing here. Its list of
+    built-in skill ids names the `papyrus-*` skills only while the built-in ships.
 11. **Skill duplicates on adoption.** Kiro Crew's builtin-skill sync has already
     copied `papyrus-*` into users' `<data home>/skills/` as real directories. The
     app's own skills then get only their namespaced link (`skills/papyrus/<name>`;
@@ -213,8 +245,10 @@ changes are carried when they add a case this repository lacks.
 | `00a0937467` fix(papyrus): probe tectonic.exe/pdflatex.exe in userspace on Windows (#30438) | `backend/latex.py` `_userspace_compiler_globs`, its five cases in `tests/test_latex.py` (`TestFindCompiler`) | 0.2.1 |
 | `7a4e28199b` test: give weak long-tail tests real outcome checks (#29493) | The Papyrus outcome checks in `tests/test_latex.py` (the compiler cache, the two symlinked-artifact compiles) | 0.2.1 |
 | `2f241cbfce` test(papyrus): cover the paper list create, clone and delete (#27774) | `ui/tests/ProjectList.coverage.test.tsx` | 0.2.1 |
-| kirodotdev/KiroCrew#30517 and #30752 fix(apps) / fix(dialogs): ask in-app instead of a native dialog | `ui/src/host/useTextPrompt.tsx` (new), `ui/src/PapyrusPage.tsx` (New file, Commit & Push, Delete file), `ui/src/ProjectList.tsx` (Delete paper), `apps.papyrus.page.delete` in all 12 catalogs, the cases in `ui/tests/`, the rebuilt `ui/dist/index.mjs`. The text prompt is app-local because the dashboard's own is private | unreleased |
-| `a430ddd454` refactor: make core independent of the papyrus app (#27978) | Nothing to carry: it moves the built-in's frontend tests and guards core's boundary; `tests/test_host_seams.py` already pins the count-after-compile order it adds | — |
+| kirodotdev/KiroCrew#30517 and #30752 fix(apps) / fix(dialogs): ask in-app instead of a native dialog | `ui/src/host/useTextPrompt.tsx` (new), `ui/src/PapyrusPage.tsx` (New file, Commit & Push, Delete file), `ui/src/ProjectList.tsx` (Delete paper), `apps.papyrus.page.delete` in all 12 catalogs, the cases in `ui/tests/`, the rebuilt `ui/dist/index.mjs`. The text prompt is app-local because the dashboard's own is private; merged here as #5 | 0.2.3 |
+| `b35b038705` metrics: retire kirocrew.app.task.completed (#39712) | `backend/routes.py` `_handle_compile` no longer looks up `record_app_task`; `tests/test_host_seams.py` (`TestNoUsageMetric`) | 0.2.3 |
+| `17f6ede5b0` docs: code-owned doc fixes (#42234) | Nothing to carry: it says the built-in's embedded panel recompiles while the page is open, and `skills/papyrus-writing` already tells the agent to ask for a Compile (gap 1) | — |
+| `a430ddd454` refactor: make core independent of the papyrus app (#27978) | Nothing to carry: it moves the built-in's frontend tests and guards core's boundary | — |
 | `ed97f28e63` test(co-author-panel): wait for the chat switch before header clicks (#27977) | Nothing to carry: the panel is gone here (gap 1) | — |
 
 ## What Kiro Crew keeps doing

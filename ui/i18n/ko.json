@@ -77,6 +77,7 @@
         "rename_paper": "{{name}} 이름 변경",
         "rename_paper_replaced": "목록을 불러온 뒤 이 논문이 변경되었습니다. 목록이 최신 상태로 바뀌었으니 Enter 키를 눌러 이름을 다시 저장하세요.",
         "rename_title_rejected": "보이는 글자로 이름을 입력하거나, 입력란을 비워 {{name}}(으)로 다시 표시하세요.",
+        "resize_document_panel": "문서 패널 크기 조절",
         "start_a_paper": "논문 시작",
         "start_a_paper_tip": "표준 article 템플릿으로 빈 논문을 만들거나 git 리모트에서 클론하세요 — .tex 파일이 있으면 무엇이든 동작합니다.",
         "verifying_compiler": "검증 중…",
@@ -116,13 +117,6 @@
         "session_title": "Papyrus: {{name}}",
         "warning_count_other": "경고 {{count}}개",
         "word_count_other": "단어 {{count}}개"
-      }
-    },
-    "specBuilder": {
-      "components": {
-        "specDetail": {
-          "resize_document_panel": "문서 패널 크기 조절"
-        }
       }
     }
   },

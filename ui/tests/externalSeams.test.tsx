@@ -163,6 +163,17 @@ describe('the string catalogs', () => {
     expect(missing).toEqual([])
   })
 
+  it("borrows no other app's strings", () => {
+    // Another app's catalog leaves the dashboard with that app, so a key under its
+    // `apps.<name>` subtree would render as the bare key on a host without it.
+    for (const [locale, catalog] of Object.entries(CATALOGS)) {
+      const foreign = keysOf(catalog).filter(
+        key => key.startsWith('apps.') && !key.startsWith('apps.papyrus.'),
+      )
+      expect({ locale, foreign }).toEqual({ locale, foreign: [] })
+    }
+  })
+
   it('falls back from a regional locale to its base language, then English', () => {
     expect(localeChain('pt-BR')).toEqual(['pt', 'en'])
     expect(localeChain('xx')).toEqual(['en'])

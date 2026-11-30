@@ -1,6 +1,6 @@
 """Tests for Papyrus's compiler driver and log parser (``latex.py``).
 
-Every subprocess is mocked — no ``pdflatex``, ``tectonic`` or ``bibtex`` is ever
+Every compiler is mocked — no ``pdflatex``, ``tectonic`` or ``bibtex`` is ever
 invoked, so this suite runs on a host with no TeX installation.
 
 Coverage targets:
@@ -32,25 +32,9 @@ from unittest import mock
 
 import pytest
 
-import fakehost as security
-from backend import _host as sandbox
+import fakehost
 from backend import latex, procio, store
-from helpers import UNALLOCATABLE_PID
 from helpers import await_until
-
-
-def _spawn_mode(wrap: mock.Mock) -> str:
-    """The sandbox mode a `sandboxed_spawn_argv` call asked for.
-
-    Reads the POSITIONAL second argument as well as the `mode=` keyword: the
-    compiler spawn is offloaded via `functools.partial(..., argv, "strict", ...)`,
-    so the mode arrives positionally, while `gitops` passes it (or omits it) as a
-    keyword. Checking one form only made this assertion silently unable to fail.
-    """
-    args, kwargs = wrap.call_args.args, wrap.call_args.kwargs
-    if "mode" in kwargs:
-        return str(kwargs["mode"])
-    return str(args[1]) if len(args) > 1 else "standard"
 
 
 @pytest.fixture(autouse=True)
@@ -621,24 +605,21 @@ class TestCompileProject:
 
 @pytest.mark.asyncio
 class TestRunHelper:
-    async def test_routes_through_the_sandbox_chokepoint(self, project: Path) -> None:
+    async def test_routes_through_the_sandboxed_spawn(self, project: Path, fake_host) -> None:
         """The compiler runs untrusted document content, so it MUST be sandboxed."""
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(return_value=(b"out", b"err"))
-        proc.returncode = 0
-        with mock.patch.object(
-            latex, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ) as wrap, mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)
-        ):
-            code, output = await latex._run(
-                ["pdflatex", "main.tex"], cwd=project, env={}, timeout=5, operation="compile"
-            )
-        assert wrap.called
+        fake_host.sandbox.result = (0, b"out", b"err")
+        code, output = await latex._run(
+            ["pdflatex", "main.tex"], cwd=project, env={"A": "1"}, timeout=5, operation="compile"
+        )
+        (call,) = fake_host.sandbox.calls
+        assert call.argv == ["pdflatex", "main.tex"]
+        assert call.kwargs["env"] == {"A": "1"}
+        assert call.kwargs["cwd"] == str(project)
+        assert call.kwargs["timeout"] == 5
         assert code == 0
         assert output == "outerr"
 
-    async def test_hides_credential_dirs_from_the_compiler(self, project: Path) -> None:
+    async def test_hides_credential_dirs_from_the_compiler(self, project: Path, fake_host) -> None:
         """The compiler spawn must be STRICT, not the ``standard`` default.
 
         Standard mode deliberately leaves ``~/.aws`` and ``~/.ssh`` readable so
@@ -648,209 +629,167 @@ class TestRunHelper:
         operator's keys into the output PDF. ``-no-shell-escape`` does not help:
         that is an ordinary file read, not a shell escape.
         """
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(return_value=(b"", b""))
-        proc.returncode = 0
-        with mock.patch.object(
-            latex, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ) as wrap, mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)
-        ):
-            await latex._run(
-                ["pdflatex", "main.tex"], cwd=project, env={}, timeout=5, operation="compile"
-            )
-        assert _spawn_mode(wrap) == "strict", (
+        fake_host.sandbox.result = (0, b"", b"")
+        await latex._run(
+            ["pdflatex", "main.tex"], cwd=project, env={}, timeout=5, operation="compile"
+        )
+        assert [call.mode for call in fake_host.sandbox.calls] == ["strict"], (
             "the LaTeX compiler must run in strict sandbox mode; `standard` leaves "
             "~/.aws and ~/.ssh readable to an untrusted .tex"
         )
 
-    async def test_hides_kirocrews_own_trust_root_from_the_compiler(
-        self, project: Path
+    async def test_hides_kirocrews_own_secrets_from_the_compiler(
+        self, project: Path, fake_host
     ) -> None:
-        """Strict mode alone is NOT enough — it misses KiroCrew's own secrets.
+        """Strict mode alone is NOT enough — it misses Kiro Crew's own secrets.
 
         ``_STRICT_DIRS`` covers third-party credential locations plus
-        ``~/.kiro/crew/.env``, but the gateway's ``.local_secret``,
-        ``sel_hmac.key``, ``security_policy.json`` and ``profiles/`` sit beside it
-        and are NOT in that list. TeX reads files, so
-        ``\\verbatiminput{~/.kiro/crew/.local_secret}`` would typeset the gateway's
-        own callback credential into the PDF.
+        ``~/.kiro/crew/.env``, but the gateway's ``.local_secret`` and
+        ``sel_hmac.key`` sit beside it and are NOT in that list. TeX reads files,
+        so ``\\verbatiminput{~/.kiro/crew/.local_secret}`` would typeset the
+        gateway's own callback credential into the PDF.
 
-        Asserted against the LIVE floor rather than a hardcoded sample, so a path
-        added to ``sensitive_home_dirs()`` later is required here automatically.
+        The compile asks the gateway for its OWN list (``hide_data_home_secrets``),
+        so a path the gateway adds to its secret floor is hidden here with the
+        wheel. Nothing the app passes can cancel it: it names no visible, private
+        or writable window, and no list of its own to drift.
         """
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(return_value=(b"", b""))
-        proc.returncode = 0
-        with mock.patch.object(
-            latex, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ) as wrap, mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)
-        ):
-            await latex._run(
-                ["pdflatex", "main.tex"], cwd=project, env={}, timeout=5, operation="compile"
-            )
-        hidden = set(wrap.call_args.kwargs.get("extra_hidden_dirs") or ())
-        assert hidden, "the compiler spawn names no extra hidden dirs"
-        home = os.path.expanduser("~")
-        missing = [
-            rel
-            for rel in security.sensitive_home_dirs()
-            if os.path.join(home, rel) not in hidden
-        ]
-        assert not missing, f"sensitive paths readable by the compiler: {missing}"
+        fake_host.sandbox.result = (0, b"", b"")
+        await latex._run(
+            ["pdflatex", "main.tex"], cwd=project, env={}, timeout=5, operation="compile"
+        )
+        (call,) = fake_host.sandbox.calls
+        assert call.kwargs["hide_data_home_secrets"] is True
+        for widening in ("extra_visible_dirs", "extra_private_dirs", "extra_writable_dirs"):
+            assert widening not in call.kwargs
+        assert "extra_hidden_dirs" not in call.kwargs, (
+            "a hand-made hidden list drifts from the gateway's and overlaps the ceilings"
+        )
 
-        # And the hiding must not be self-cancelling: `wrap_argv` DROPS a hidden
-        # entry that contains any `extra_visible_dirs` path, so naming the project
-        # tree or the app data dir as visible would silently undo all of the above.
-        visible = set(wrap.call_args.kwargs.get("extra_visible_dirs") or ())
-        for hidden_path in hidden:
-            for shown in visible:
-                assert os.path.commonpath([hidden_path, shown]) != hidden_path, (
-                    f"{hidden_path} is cancelled by an extra_visible_dirs entry"
-                )
-
-    async def test_applies_a_resource_ceiling(self, project: Path) -> None:
+    async def test_the_app_starts_no_child_of_its_own(self, project: Path, fake_host) -> None:
         """A runaway macro expansion must hit a kernel limit, not the host's RAM.
 
-        Via ``create_subprocess_limited``, which applies the limits AFTER exec.
-        A post-fork ``preexec_fn`` would fork the threaded gateway and run
-        Python in the child first — the hazard ``test_spawn_preexec_guard``
-        exists to keep out.
+        The resource limits are the gateway's, applied after exec by the SDK's
+        spawn. The app never calls ``asyncio.create_subprocess_exec`` itself (a
+        post-fork ``preexec_fn`` would fork the threaded gateway and run Python in
+        the child first).
         """
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(return_value=(b"", b""))
-        proc.returncode = 0
-        spawn = mock.AsyncMock(return_value=proc)
-        with mock.patch.object(
-            latex, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ), mock.patch.object(latex, "create_subprocess_limited", spawn):
-            await latex._run(
-                ["pdflatex"], cwd=project, env={}, timeout=5, operation="compile"
-            )
-        assert spawn.await_args is not None
-        assert "preexec_fn" not in spawn.await_args.kwargs
+        fake_host.sandbox.result = (0, b"", b"")
+        spawn = mock.AsyncMock(side_effect=AssertionError("the app spawned a child itself"))
+        with mock.patch("asyncio.create_subprocess_exec", spawn):
+            await latex._run(["pdflatex"], cwd=project, env={}, timeout=5, operation="compile")
+        assert not spawn.called
+        (call,) = fake_host.sandbox.calls
+        assert "preexec_fn" not in call.kwargs
 
-    async def test_a_timeout_kills_the_process_tree(self, project: Path) -> None:
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(side_effect=asyncio.TimeoutError)
-        proc.wait = mock.AsyncMock(return_value=0)
-        proc.returncode = None
-        proc.pid = 4321
-        with mock.patch.object(
-            latex, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ), mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)
-        ), mock.patch.object(
-            latex.platform_compat, "kill_process_tree_async", mock.AsyncMock(return_value=True)
-        ) as kill:
-            code, output = await latex._run(
-                ["pdflatex"], cwd=project, env={}, timeout=0.01, operation="compile"
-            )
-        assert kill.await_args is not None
-        assert kill.await_args.args[0] == 4321
+    async def test_a_timeout_is_reported_as_one(self, project: Path, fake_host) -> None:
+        """Past the timeout the SDK kills the child's group and tree and raises
+        ``TimeoutExpired``; the caller reports a timeout, never an empty success."""
+        import subprocess
+
+        fake_host.sandbox.result = subprocess.TimeoutExpired(["pdflatex"], 0.01)
+        code, output = await latex._run(
+            ["pdflatex"], cwd=project, env={}, timeout=0.01, operation="compile"
+        )
+        assert (code, output) == (-1, "")
+        (call,) = fake_host.sandbox.calls
+        assert call.kwargs["timeout"] == 0.01
+
+    async def test_a_real_timeout_kills_the_child(self, project: Path, fake_host) -> None:
+        """End to end through the fake spawn, with a child that would outlive the
+        timeout: the run returns the timeout answer and the child is gone."""
+        sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+        code, output = await latex._run(
+            sleeper, cwd=project, env=dict(os.environ), timeout=0.5, operation="compile"
+        )
         assert (code, output) == (-1, "")
 
     @staticmethod
-    def _compiler_that_runs_until_killed(started: asyncio.Event) -> mock.AsyncMock:
-        """A compiler whose output read blocks until the run is cancelled.
+    def _spawn_that_runs_until_cancelled(
+        started: asyncio.Event, cleaning: asyncio.Event, release: asyncio.Event, seen: list[str]
+    ):  # noqa: ANN205
+        """A ``run_sandboxed_async`` whose child runs until the caller is cancelled.
 
-        The first ``communicate()`` is ``_run``'s read and never returns on its
-        own. Later calls are the reap after the kill, and return at once.
+        On the cancel it runs its own kill-and-reap, shielded (as the SDK's is),
+        and waits on *release* while it does, so a test can cancel again mid-kill.
         """
 
-        async def read_then_drain() -> tuple[bytes, bytes]:
-            if not started.is_set():
-                started.set()
+        async def kill_and_reap() -> None:
+            cleaning.set()
+            await release.wait()
+            seen.append("killed")
+
+        async def run(argv, **kwargs):  # noqa: ANN001, ANN003, ANN202
+            started.set()
+            try:
                 await asyncio.Event().wait()
-            return b"", b""
+            except asyncio.CancelledError:
+                cleanup = asyncio.ensure_future(kill_and_reap())
+                while not cleanup.done():
+                    try:
+                        await asyncio.shield(cleanup)
+                    except asyncio.CancelledError:
+                        continue
+                raise
 
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(side_effect=read_then_drain)
-        proc.kill = mock.Mock()
-        proc.returncode = None
-        proc.pid = UNALLOCATABLE_PID
-        return proc
+        return run
 
-    async def test_a_cancel_kills_the_process_tree(self, project: Path) -> None:
+    async def test_a_cancel_reaches_the_spawn_and_propagates(self, project: Path, fake_host) -> None:
         """Cancelling the run must not orphan the compiler.
 
         The child runs in its own session, so nothing else stops it once ``_run``
-        stops awaiting it. A cancel (app stop, gateway restart) that skipped the
-        kill would leave ``pdflatex`` running on an untrusted ``.tex`` with no
-        deadline left. The cancel must kill and reap the tree, then propagate.
+        stops awaiting it. The cancel must reach the SDK's run, which kills and
+        reaps the tree, and then propagate.
         """
-        started = asyncio.Event()
-        proc = self._compiler_that_runs_until_killed(started)
-        with mock.patch.object(
-            latex, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ), mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)
-        ), mock.patch.object(
-            latex.platform_compat, "kill_process_tree_async", mock.AsyncMock(return_value=True)
-        ) as kill:
-            task = asyncio.create_task(
-                latex._run(["pdflatex"], cwd=project, env={}, timeout=60, operation="compile")
-            )
-            await await_until(started, what="the compiler read starting")
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await await_until(task, what="the cancelled run finishing")
-        assert kill.await_args is not None, "a cancelled run left the compiler running"
-        assert kill.await_args.args[0] == UNALLOCATABLE_PID
-        assert proc.communicate.await_count >= 2, "the killed compiler was not reaped"
+        started, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        seen: list[str] = []
+        release.set()
+        fake_host.set(
+            "run_sandboxed_async", self._spawn_that_runs_until_cancelled(started, cleaning, release, seen)
+        )
+        task = asyncio.create_task(
+            latex._run(["pdflatex"], cwd=project, env={}, timeout=60, operation="compile")
+        )
+        await await_until(started, what="the compiler starting")
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await await_until(task, what="the cancelled run finishing")
+        assert seen == ["killed"], "a cancelled run left the compiler running"
 
-    async def test_a_second_cancel_cannot_skip_the_kill(self, project: Path) -> None:
+    async def test_a_second_cancel_cannot_skip_the_kill(self, project: Path, fake_host) -> None:
         """A repeated cancel while the kill is in flight must not abandon it.
 
-        Shutdown can cancel a task more than once. If the kill were awaited
-        unshielded, the second cancel would land inside it and the child would
-        survive anyway.
+        Shutdown can cancel a task more than once. The SDK shields its kill; the
+        app must not wrap the run in anything that gives up on it first.
         """
-        started = asyncio.Event()
-        killing = asyncio.Event()
-        release_kill = asyncio.Event()
+        started, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        seen: list[str] = []
+        fake_host.set(
+            "run_sandboxed_async", self._spawn_that_runs_until_cancelled(started, cleaning, release, seen)
+        )
+        task = asyncio.create_task(
+            latex._run(["pdflatex"], cwd=project, env={}, timeout=60, operation="compile")
+        )
+        await await_until(started, what="the compiler starting")
+        task.cancel()
+        await await_until(cleaning, what="the cancel starting the kill")
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done(), "the second cancel abandoned the in-flight kill"
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await await_until(task, what="the cancelled run finishing")
+        assert seen == ["killed"]
 
-        async def slow_kill(*_args: object) -> bool:
-            killing.set()
-            await release_kill.wait()
-            return True
-
-        proc = self._compiler_that_runs_until_killed(started)
-        with mock.patch.object(
-            latex, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, None)
-        ), mock.patch(
-            "asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)
-        ), mock.patch.object(
-            latex.platform_compat, "kill_process_tree_async", mock.AsyncMock(side_effect=slow_kill)
-        ) as kill:
-            task = asyncio.create_task(
-                latex._run(["pdflatex"], cwd=project, env={}, timeout=60, operation="compile")
-            )
-            await await_until(started, what="the compiler read starting")
-            task.cancel()
-            await await_until(killing, what="the cancel starting the kill")
-            task.cancel()
-            await asyncio.sleep(0)
-            assert not task.done(), "the second cancel abandoned the in-flight kill"
-            release_kill.set()
-            with pytest.raises(asyncio.CancelledError):
-                await await_until(task, what="the cancelled run finishing")
-        assert kill.await_count == 1
-        assert proc.communicate.await_count >= 2, "the killed compiler was not reaped"
-
-    async def test_cleans_up_the_sandbox_profile(self, project: Path, tmp_path: Path) -> None:
-        """The sandbox launcher/profile is a temp file the caller owns."""
-        cleanup = tmp_path / "profile.sb"
-        cleanup.write_text("", encoding="utf-8")
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(return_value=(b"", b""))
-        proc.returncode = 0
-        with mock.patch.object(
-            latex, "sandboxed_spawn_argv", return_value=(["/bin/true"], {}, str(cleanup))
-        ), mock.patch("asyncio.create_subprocess_exec", mock.AsyncMock(return_value=proc)):
-            await latex._run(["pdflatex"], cwd=project, env={}, timeout=5, operation="compile")
-        assert not cleanup.exists()
+    async def test_the_run_owns_no_cleanup_path(self) -> None:
+        """The sandbox launcher or profile is a temp file whoever prepares the spawn
+        must remove. The run-in-one-call form removes it on every outcome, so the app
+        uses only that form and never the prepare-only one."""
+        backend = Path(latex.__file__).parent
+        for name in ("latex.py", "gitops.py", "_host.py"):
+            text = (backend / name).read_text(encoding="utf-8")
+            assert "sandboxed_argv" not in text, name
+            assert "create_subprocess" not in text.replace("create_subprocess_exec`", ""), name
 
 
 # ── search-path env ─────────────────────────────────────────────────────────
@@ -998,173 +937,103 @@ class TestFindBibtex:
 class TestCapturedOutputIsBounded:
     """The compiler's output must not be buffered without a bound.
 
-    `MAX_LOG_CHARS` limits what is DISPLAYED, not what is accumulated getting there:
-    `communicate()` buffers both streams whole, and a `.tex` file decides how much
-    its compiler prints (`\\message` in a loop, `\\tracingall`, a package erroring
-    once per line). With a 120s compile timeout that is a long window to write to
-    memory at pipe speed — inside the gateway's own process.
+    `MAX_LOG_CHARS` limits what is DISPLAYED, not what is accumulated getting there,
+    and a `.tex` file decides how much its compiler prints (`\\message` in a loop,
+    `\\tracingall`, a package erroring once per line). With a 120s compile timeout
+    that is a long window to write to memory at pipe speed — inside the gateway's own
+    process. So every spawn hands the SDK `max_output_bytes`, which drains both pipes
+    at once and stops the child past the cap.
     """
 
-    @staticmethod
-    async def _reader(payload: bytes) -> asyncio.StreamReader:
-        """A real `StreamReader` at EOF holding *payload*.
+    async def test_the_run_hands_the_spawn_the_cap(self, project: Path, fake_host) -> None:
+        fake_host.sandbox.result = (0, b"", b"")
+        await latex._run(["pdflatex"], cwd=project, env={}, timeout=5, operation="compile")
+        (call,) = fake_host.sandbox.calls
+        assert call.kwargs["max_output_bytes"] == latex.MAX_CAPTURED_OUTPUT_BYTES
 
-        A real one, not a mock: the capping path is guarded on
-        `isinstance(..., asyncio.StreamReader)`, so a double would silently take the
-        `communicate()` fallback and the test would assert nothing.
-        """
-        stream = asyncio.StreamReader()
-        stream.feed_data(payload)
-        stream.feed_eof()
-        return stream
+    async def test_output_past_the_cap_is_a_failed_pass_with_what_was_kept(
+        self, project: Path, fake_host, app_ctx
+    ) -> None:
+        fake_host.sandbox.result = fakehost.OutputLimitExceeded(["pdflatex"], 10, b"o" * 10, b"e" * 3)
+        code, output = await latex._run(
+            ["pdflatex"], cwd=project, env={}, timeout=5, operation="compile"
+        )
+        assert code != 0, "a stopped compiler must never read as a success"
+        assert output.startswith("o" * 10 + "e" * 3)
+        assert output.endswith(latex.OUTPUT_LIMIT_NOTE)
+        assert app_ctx.audit.rows[-1]["outcome"] == "failure"
+        assert "output over 10 bytes" in app_ctx.audit.rows[-1]["error"]
 
-    async def test_output_past_the_cap_is_discarded(self) -> None:
-        cap = 1024
-        proc = mock.AsyncMock()
-        proc.stdout = await self._reader(b"o" * (cap * 4))
-        proc.stderr = await self._reader(b"e" * (cap * 4))
+    async def test_a_real_flood_is_stopped_at_the_cap(self, project: Path, fake_host) -> None:
+        """End to end through the fake spawn: a child that prints past the cap."""
+        flood = [sys.executable, "-c", "import sys; sys.stdout.write('x' * 5000)"]
+        with mock.patch.object(latex, "MAX_CAPTURED_OUTPUT_BYTES", 1000):
+            code, output = await latex._run(
+                flood, cwd=project, env=dict(os.environ), timeout=30, operation="compile"
+            )
+        assert code != 0
+        assert output.count("x") == 1000
 
-        out, err = await procio.read_capped(proc, cap)
-
-        assert len(out) == cap, "stdout was not capped"
-        assert len(err) == cap, "stderr was not capped"
-        # The retained bytes are the real prefix, not a placeholder.
-        assert out == b"o" * cap
-        # Reaped, or the child is left a zombie holding its pipes.
-        assert proc.wait.await_count == 1
-
-    async def test_output_under_the_cap_is_returned_whole(self) -> None:
-        proc = mock.AsyncMock()
-        proc.stdout = await self._reader(b"short out")
-        proc.stderr = await self._reader(b"short err")
-
-        out, err = await procio.read_capped(proc, latex.MAX_CAPTURED_OUTPUT_BYTES)
-
-        assert out == b"short out"
-        assert err == b"short err"
-
-    async def test_both_pipes_are_drained_concurrently(self) -> None:
-        """The property `communicate()` provides and a sequential read destroys.
-
-        Draining stdout to EOF first deadlocks the moment the child fills the stderr
-        pipe buffer and blocks — so this pins that stderr is consumed even while
-        stdout is still delivering.
-        """
-        cap = latex.MAX_CAPTURED_OUTPUT_BYTES
-        stdout = asyncio.StreamReader()
-        stderr = await self._reader(b"from stderr")
-        proc = mock.AsyncMock()
-        proc.stdout = stdout
-        proc.stderr = stderr
-
-        task = asyncio.create_task(procio.read_capped(proc, cap))
-        # stdout stays open briefly; a sequential implementation would be parked on
-        # it and could not have finished stderr.
-        await asyncio.sleep(0)
-        stdout.feed_data(b"from stdout")
-        stdout.feed_eof()
-
-        out, err = await await_until(task, what="read_capped finishing both pipes")
-        assert out == b"from stdout"
-        assert err == b"from stderr"
+    async def test_output_under_the_cap_is_returned_whole(self, project: Path, fake_host) -> None:
+        fake_host.sandbox.result = (0, b"short out", b"short err")
+        code, output = await latex._run(
+            ["pdflatex"], cwd=project, env={}, timeout=5, operation="compile"
+        )
+        assert (code, output) == (0, "short outshort err")
 
     async def test_the_cap_is_generous_relative_to_what_is_displayed(self) -> None:
         """An OOM backstop, not a display limit: the diagnostics parser needs a real
         tail, so the byte cap must stay well above the char cap it feeds."""
         assert latex.MAX_CAPTURED_OUTPUT_BYTES > latex.MAX_LOG_CHARS * 10
+        assert latex.MAX_CAPTURED_OUTPUT_BYTES == procio.MAX_CAPTURED_OUTPUT_BYTES
 
-    async def test_an_unrecognized_stdio_shape_falls_back(self) -> None:
-        """Without this, an object whose `read()` never signals EOF spins the drain
-        loop forever inside the gateway."""
-        proc = mock.AsyncMock()
-        proc.stdout = object()
-        proc.stderr = object()
-        proc.communicate = mock.AsyncMock(return_value=(b"via communicate", b""))
-
-        out, err = await procio.read_capped(proc, 10)
-        assert out == b"via communicate"
-        assert proc.communicate.await_count == 1
-
-    async def test_run_actually_uses_the_capped_reader(self) -> None:
-        """The wiring, not just the helper.
-
-        The unit tests above call `_read_capped` directly, so they all still pass if
-        `_run` goes back to a bare `communicate()` — which is exactly the regression
-        to prevent. An AST check because the alternative (a real subprocess emitting
-        4MB) is far too slow for the per-commit gate.
-        """
+    async def test_the_run_reads_no_pipe_itself(self) -> None:
+        """The wiring, not just the constant: `_run` must not go back to reading the
+        child's pipes itself (a bare `communicate()` buffers both with no bound)."""
         import ast
         import inspect
 
         tree = ast.parse(inspect.getsource(latex))
-        run = next(
-            fn
-            for fn in ast.walk(tree)
-            if isinstance(fn, ast.AsyncFunctionDef) and fn.name == "_run"
-        )
-        body = ast.dump(run)
-        assert "read_capped" in body, (
-            "_run must drain the compiler's pipes through procio.read_capped; a bare "
-            "communicate() buffers both streams with no bound"
-        )
-        assert "attr='communicate'" not in body, (
-            "_run calls communicate() directly again — that is the unbounded read"
-        )
+        for name in ("_run", "_spawn"):
+            fn = next(
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.AsyncFunctionDef) and node.name == name
+            )
+            body = ast.dump(fn)
+            assert "attr='communicate'" not in body, name
+            assert "attr='read'" not in body, name
 
 
-class TestSensitivePathsFollowTheLiveDataHome:
-    """`sensitive_home_dirs()` names paths relative to `$HOME`, so its `.kiro/crew/*`
+class TestTheSecretMaskFollowsTheLiveDataHome:
+    """The gateway's secret list names paths relative to `$HOME`, so its `.kiro/crew/*`
     entries describe the DEFAULT data home.
 
     With `KIROCREW_HOME` pointed elsewhere — a dev instance, a pod, an operator who
-    moved it — the real `sel_hmac.key`, `token_signing.key`, `.local_secret` and
-    `security_policy.json` live somewhere that list never mentions. Nothing hid them, so
-    a hostile `.tex` could `\\verbatiminput` any of them into the rendered PDF.
+    moved it — the real `sel_hmac.key`, `token_signing.key` and `.local_secret` live
+    somewhere that list never mentions. `hide_data_home_secrets` re-anchors the list
+    under the live data home inside the gateway (pinned there by
+    `test_app_backend_sdk_hidden_dirs.py`), so the app holds neither the list nor the
+    data home, and asks for the mask whatever the data home is.
     """
 
-    def test_a_custom_data_home_is_covered(self, tmp_path: Path, fake_host) -> None:
-        # The gateway's live data home (its `config_dir()`), moved off the default.
-        fake_host.data_home = tmp_path / "moved-home"
-        data_home = str(fake_host.data_home)
-        hidden = latex._sensitive_hidden_dirs()
-
-        covered = [h for h in hidden if h.startswith(data_home)]
-        assert covered, f"nothing hides the live data home {data_home}"
-        # The files that actually matter, by name.
-        names = {Path(h).name for h in covered}
-        for secret in (
-            "sel_hmac.key",
-            "token_signing.key",
-            ".local_secret",
-            "security_policy.json",
-        ):
-            assert secret in names, f"{secret} is not hidden under a custom data home"
-
-    def test_the_default_home_entries_are_kept_too(self, tmp_path: Path, fake_host) -> None:
-        """Both anchors, not one instead of the other: the default location may still
-        hold files from before the move, and hiding an absent path is free."""
-        fake_host.data_home = tmp_path / "moved-home"
-        hidden = latex._sensitive_hidden_dirs()
-        # Compared by BASENAME under the real home, not by a reconstructed path.
-        # `sensitive_home_dirs()` returns POSIX-style relatives, so the default-anchored
-        # entries keep their forward slashes while `os.path.join` produces backslashes on
-        # Windows — the reconstruction matched on POSIX and failed the Windows shard.
-        home = os.path.expanduser("~")
-        default_anchored = [h for h in hidden if h.startswith(home) and "sel_hmac.key" in h]
-        assert default_anchored, "the default-home entries were dropped"
-
-    def test_no_duplicates_when_the_home_is_the_default(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_host
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("home", ["default", "moved"])
+    async def test_every_compile_asks_for_the_mask(
+        self, project: Path, tmp_path: Path, fake_host, monkeypatch: pytest.MonkeyPatch, home: str
     ) -> None:
-        """With no override the two anchors coincide, and the list must not double."""
-        # The "default" home is exercised against a FAKE host home, so both anchors
-        # (expanduser("~") and the gateway's default data home) coincide there.
-        monkeypatch.setenv("HOME", str(tmp_path))
-        monkeypatch.setenv("USERPROFILE", str(tmp_path))
-        fake_host.data_home = tmp_path / ".kiro" / "crew"
-        hidden = latex._sensitive_hidden_dirs()
-        assert len(hidden) == len(set(hidden))
-        assert any(h.startswith(str(tmp_path)) for h in hidden), "the fake home was not the anchor"
+        if home == "moved":
+            monkeypatch.setenv("KIROCREW_HOME", str(tmp_path / "moved-home"))
+        else:
+            monkeypatch.delenv("KIROCREW_HOME", raising=False)
+        fake_host.sandbox.result = (0, b"", b"")
+        await latex._run(["pdflatex"], cwd=project, env={}, timeout=5, operation="compile")
+        assert [c.kwargs["hide_data_home_secrets"] for c in fake_host.sandbox.calls] == [True]
+
+    def test_the_app_computes_no_secret_list_of_its_own(self) -> None:
+        text = Path(latex.__file__).read_text(encoding="utf-8")
+        for name in ("sensitive_home_dirs", "config_dir", "data_home(", "_sensitive_hidden_dirs"):
+            assert name not in text, name
 
 
 @pytest.mark.asyncio
@@ -1442,11 +1311,11 @@ class TestSandboxRefusalIsReportedNotSwallowed:
     """
 
     @pytest.mark.asyncio
-    async def test_compile_reports_the_refusal_as_a_result(self, project: Path) -> None:
-        boom = sandbox.SandboxUnavailableError("no backend here", kind="no_backend")
+    async def test_compile_reports_the_refusal_as_a_result(self, project: Path, fake_host) -> None:
+        fake_host.sandbox.refuse = fakehost.SandboxUnavailableError("no backend here", kind="no_backend")
         with mock.patch.object(
             latex, "find_compiler", mock.AsyncMock(return_value="/usr/bin/pdflatex")
-        ), mock.patch.object(latex, "sandboxed_spawn_argv", side_effect=boom):
+        ):
             result = await latex.compile_project(project, "main.tex")
         assert result.ok is False
         # Carried in its OWN field, so the route layer can answer with a distinct
@@ -1457,19 +1326,25 @@ class TestSandboxRefusalIsReportedNotSwallowed:
         assert result.log == ""
 
     @pytest.mark.asyncio
-    async def test_the_refusal_is_not_bypassed(self, project: Path) -> None:
-        """The strict-mode wrap is still requested — no silent downgrade on refusal."""
-        wrap = mock.Mock(
-            side_effect=sandbox.SandboxUnavailableError("denied", kind="no_backend")
-        )
+    async def test_the_refusal_is_not_bypassed(self, project: Path, fake_host) -> None:
+        """The strict-mode spawn is still requested — no silent downgrade on refusal.
+
+        A ``no_backend`` refusal of the masked spawn is asked for once more without
+        the masks, still at ``strict``, and the gateway's own chokepoint refuses it
+        again unless the operator opted in; any other refusal is final at once."""
+        fake_host.sandbox.refuse = fakehost.SandboxUnavailableError("denied", kind="no_backend")
         with mock.patch.object(
             latex, "find_compiler", mock.AsyncMock(return_value="/usr/bin/pdflatex")
-        ), mock.patch.object(latex, "sandboxed_spawn_argv", wrap):
+        ):
             result = await latex.compile_project(project, "main.tex")
         assert result.ok is False
-        assert wrap.call_count == 1
+        assert len(fake_host.sandbox.calls) == 2
         # `strict`, not a weaker tier chosen to make the spawn succeed.
-        assert _spawn_mode(wrap) == "strict"
+        assert [call.mode for call in fake_host.sandbox.calls] == ["strict", "strict"]
+        assert [call.kwargs["hide_data_home_secrets"] for call in fake_host.sandbox.calls] == [
+            True,
+            False,
+        ]
 
 
 class TestTheCompileLinkScanRefusesJunctionsToo:

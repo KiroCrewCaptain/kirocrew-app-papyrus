@@ -169,8 +169,10 @@ that and shows its name under **Compiler**.
   folder you chose for Kiro Crew's data, if you moved it), and the compiler Papyrus installs is in `…/apps/papyrus/data/vendor/tectonic/`.
   Nothing is uploaded by Papyrus itself.
 - **What goes over the internet:** **Install compiler** downloads Tectonic from
-  its official GitHub release, and Papyrus checks the file against a fixed
-  fingerprint before using it. While compiling, Tectonic downloads the LaTeX
+  an exact copy of its official GitHub release (the
+  [kirocrew-tectonic-mirror](https://github.com/KiroCrewCaptain/kirocrew-tectonic-mirror)
+  repository), and Kiro Crew checks the file against a fixed fingerprint and size
+  before Papyrus uses it. While compiling, Tectonic downloads the LaTeX
   packages a paper needs. **Clone**, **Pull** and **Commit & Push** talk to your
   git remote. Co-author chats use the same AI model as the rest of your Kiro Crew.
 - **Who can use it:** only the person who set up this Kiro Crew. If someone
@@ -264,16 +266,22 @@ app's hooks an owner gate (`ctx.require_owner`) and structural route records, an
 gives its page `Select` and `guideCaution`. Papyrus also uses `ctx.scrub` (output
 redaction) and `ctx.audit` (the security event log).
 
-The compiler and git must run inside Kiro Crew's sandbox, and no App Kit seam
-offers that yet. Where the gateway has no sandbox (Windows), the gateway's own
-`agent.sandbox_allow_unsandboxed_exec` opt-in decides: off, Papyrus refuses to
-compile or run git; on, the gateway runs them unwrapped. The data folder is
-`$KIROCREW_HOME/apps/papyrus/data/` when `KIROCREW_HOME` is set. `backend/_host.py` therefore looks up the gateway's sandbox,
-sensitive-path gate, pinned file reader, git-hook scanner and verified downloader
-by name at the moment it needs them, and when one is missing it refuses the
+Kiro Crew at App Kit level 21 or later for compiling, git and the compiler
+install: its backend SDK (`kiro_crew.apps.backend_sdk`) runs the compiler and git
+inside Kiro Crew's sandbox, and from level 21 it hides Kiro Crew's own secrets
+from the compiler (the operator's four policy files stay readable to it, never
+writable). It also gives the sensitive-path gate, the pinned file reader, the
+git-hook scanner and the atomic install, and `ctx.verified_download` (level 20)
+fetches the compiler. `backend/_host.py` looks each one up by name at the moment it
+needs it, and on an older Kiro Crew, or when one is missing, it refuses the
 operation instead of running it unprotected; `register_routes` reports what is
 missing through the app's health. No other backend module names `kiro_crew`
 (`tests/test_no_host_imports.py`).
+
+Where the gateway has no sandbox (Windows), the gateway's own
+`agent.sandbox_allow_unsandboxed_exec` opt-in decides: off, Papyrus refuses to
+compile or run git; on, the gateway runs them unwrapped. The data folder is
+`$KIROCREW_HOME/apps/papyrus/data/` when `KIROCREW_HOME` is set.
 
 ### Install from a clone
 
