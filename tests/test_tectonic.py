@@ -1024,10 +1024,15 @@ class TestProvisionSync:
             tectonic.reset_provision_state()
             tectonic._set_state(start, attempt=2)
             ticked = tectonic.threading.Event()
+            ticks: list[int] = []
 
-            def _record(done_bytes: int, total_bytes: int, _ticked=ticked) -> None:
+            def _record(done_bytes: int, total_bytes: int, _ticked=ticked, _ticks=ticks) -> None:
                 real_set_progress(done_bytes, total_bytes)
-                _ticked.set()
+                _ticks.append(done_bytes)
+                # The second tick starts after the first one's state check ran, so
+                # the job's state below is the poller's answer, not its start.
+                if len(_ticks) >= 2:
+                    _ticked.set()
 
             monkeypatch.setattr(tectonic, "_set_progress", _record)
             done = tectonic.threading.Event()
