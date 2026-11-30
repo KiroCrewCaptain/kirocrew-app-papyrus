@@ -78,6 +78,7 @@
         "rename_paper": "{{name}} का नाम बदलें",
         "rename_paper_replaced": "सूची लोड होने के बाद यह पेपर बदल गया है। सूची अब अपडेट है; नाम फिर से सेव करने के लिए Enter दबाओ।",
         "rename_title_rejected": "दिखने वाले अक्षरों के साथ नाम लिखो, या फिर से {{name}} दिखाने के लिए फ़ील्ड खाली करो।",
+        "resize_document_panel": "दस्तावेज़ पैनल का आकार बदलें",
         "start_a_paper": "पेपर शुरू करें",
         "start_a_paper_tip": "मानक article टेम्पलेट से खाली पेपर बनाएँ, या किसी git रिमोट से क्लोन करें — .tex फ़ाइल वाला कोई भी रिपॉज़िटरी चलेगा।",
         "verifying_compiler": "सत्यापित हो रहा है…",
@@ -120,13 +121,6 @@
         "warning_count_other": "{{count}} चेतावनियाँ",
         "word_count_one": "{{count}} शब्द",
         "word_count_other": "{{count}} शब्द"
-      }
-    },
-    "specBuilder": {
-      "components": {
-        "specDetail": {
-          "resize_document_panel": "दस्तावेज़ पैनल का आकार बदलें"
-        }
       }
     }
   },

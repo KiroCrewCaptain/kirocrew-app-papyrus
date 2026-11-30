@@ -1231,7 +1231,7 @@ export default function PapyrusPage() {
         {!isMobile && (
           <ResizeHandle
             handleProps={pdf.handleProps}
-            label={i18nT('apps.specBuilder.components.specDetail.resize_document_panel')}
+            label={i18nT('apps.papyrus.page.resize_document_panel')}
             onNudge={pdf.nudge}
             value={pdf.width}
             min={MIN_PDF_WIDTH}

@@ -79,6 +79,7 @@
         "rename_paper": "Rename {{name}}",
         "rename_paper_replaced": "This paper changed since the list loaded. The list is up to date now; press Enter to save the name again.",
         "rename_title_rejected": "Type a name with visible characters, or clear the field to show {{name}} again.",
+        "resize_document_panel": "Resize document panel",
         "start_a_paper": "Start a paper",
         "start_a_paper_tip": "Create an empty paper from a standard article template, or clone one from a git remote — anything with a .tex file works.",
         "verifying_compiler": "Verifying…",
@@ -121,13 +122,6 @@
         "warning_count_other": "{{count}} warnings",
         "word_count_one": "{{count}} word",
         "word_count_other": "{{count}} words"
-      }
-    },
-    "specBuilder": {
-      "components": {
-        "specDetail": {
-          "resize_document_panel": "Resize document panel"
-        }
       }
     }
   },

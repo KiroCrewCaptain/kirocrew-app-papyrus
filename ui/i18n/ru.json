@@ -80,6 +80,7 @@
         "rename_paper": "Переименовать {{name}}",
         "rename_paper_replaced": "Статья изменилась после загрузки списка. Список уже обновлён; нажми Enter, чтобы сохранить название ещё раз.",
         "rename_title_rejected": "Введи название с видимыми символами или очисти поле, чтобы снова показывать {{name}}.",
+        "resize_document_panel": "Изменить размер панели документа",
         "start_a_paper": "Начать статью",
         "start_a_paper_tip": "Создайте пустую статью по стандартному шаблону article или клонируйте её с git-удалённого репозитория — подойдёт любой, где есть файл .tex.",
         "verifying_compiler": "Проверка…",
@@ -128,13 +129,6 @@
         "word_count_many": "{{count}} слов",
         "word_count_one": "{{count}} слово",
         "word_count_other": "{{count}} слова"
-      }
-    },
-    "specBuilder": {
-      "components": {
-        "specDetail": {
-          "resize_document_panel": "Изменить размер панели документа"
-        }
       }
     }
   },

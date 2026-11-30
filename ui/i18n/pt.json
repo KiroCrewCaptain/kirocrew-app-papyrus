@@ -79,6 +79,7 @@
         "rename_paper": "Renomear {{name}}",
         "rename_paper_replaced": "Este artigo mudou desde que a lista foi carregada. A lista já está atualizada; pressione Enter para salvar o nome de novo.",
         "rename_title_rejected": "Digite um nome com caracteres visíveis ou esvazie o campo para mostrar {{name}} de novo.",
+        "resize_document_panel": "Redimensionar o painel do documento",
         "start_a_paper": "Começar um artigo",
         "start_a_paper_tip": "Crie um artigo vazio a partir do modelo article padrão ou clone um de um remoto git — qualquer um com um arquivo .tex serve.",
         "verifying_compiler": "A verificar…",
@@ -124,13 +125,6 @@
         "word_count_many": "{{count}} palavras",
         "word_count_one": "{{count}} palavra",
         "word_count_other": "{{count}} palavras"
-      }
-    },
-    "specBuilder": {
-      "components": {
-        "specDetail": {
-          "resize_document_panel": "Redimensionar o painel do documento"
-        }
       }
     }
   },

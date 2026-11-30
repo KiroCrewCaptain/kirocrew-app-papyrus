@@ -78,6 +78,7 @@
         "rename_paper": "{{name}} umbenennen",
         "rename_paper_replaced": "Dieses Paper hat sich seit dem Laden der Liste geändert. Die Liste ist jetzt aktuell; drücke die Eingabetaste, um den Namen erneut zu speichern.",
         "rename_title_rejected": "Gib einen Namen mit sichtbaren Zeichen ein oder leere das Feld, um wieder {{name}} anzuzeigen.",
+        "resize_document_panel": "Größe des Dokumentbereichs ändern",
         "start_a_paper": "Ein Paper beginnen",
         "start_a_paper_tip": "Erstellen Sie ein leeres Paper aus der Standardvorlage „article“, oder klonen Sie eines von einem git-Remote — alles mit einer .tex-Datei funktioniert.",
         "verifying_compiler": "Wird überprüft…",
@@ -120,13 +121,6 @@
         "warning_count_other": "{{count}} Warnungen",
         "word_count_one": "{{count}} Wort",
         "word_count_other": "{{count}} Wörter"
-      }
-    },
-    "specBuilder": {
-      "components": {
-        "specDetail": {
-          "resize_document_panel": "Größe des Dokumentbereichs ändern"
-        }
       }
     }
   },

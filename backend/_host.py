@@ -1,51 +1,64 @@
 """Every place Papyrus reaches into the Kiro Crew gateway, in one module.
 
 An external app's Python runs inside the gateway process. Papyrus needs two
-kinds of host surface:
+kinds of host surface, and both are public:
 
 1. **The App Kit context** handed to its hooks (``ctx``): the data directory,
-   the owner gate (``ctx.require_owner``), the audit log (``ctx.audit``) and
-   outbound redaction (``ctx.scrub``). These are public seams; each is read off
-   the context with ``getattr`` and has a fallback that is never MORE permissive
-   than the host: no owner gate refuses everyone, no scrubber withholds the
-   text, no audit sink logs locally.
+   the owner gate (``ctx.require_owner``), the audit log (``ctx.audit``),
+   outbound redaction (``ctx.scrub``) and the verified download
+   (``ctx.verified_download``, App Kit level 20). Each is read off the context
+   with ``getattr`` and has a fallback that is never MORE permissive than the
+   host: no owner gate refuses everyone, no scrubber withholds the text, no
+   audit sink logs locally, no downloader refuses the compiler install.
 
-2. **Security controls that have no App Kit seam yet.** Papyrus runs a TeX
-   compiler and ``git`` over content that may have arrived by ``git clone`` from
-   anywhere, so every child goes through the gateway's OS sandbox chokepoint,
-   every path through its sensitive-path gate, and the managed compiler through
-   its verified downloader. Copying those controls into this repository would
-   leave a security control that looks present and drifts from the one the
-   gateway enforces, so they are imported from the running gateway instead, and
-   only here (``tests/test_no_host_imports.py`` pins that). Each import is lazy
-   and resolved at call time through :func:`_host_attr`; when the gateway does
-   not provide one, the operation that needs it is REFUSED (compile, git and the
-   compiler install answer "sandbox unavailable", a path reads as sensitive, a
-   config read fails), never run without it. ``PORTING.md`` lists each one as a
-   gap with the generic seam that would replace it.
+2. **The backend SDK**, ``kiro_crew.apps.backend_sdk`` (App Kit
+   ``api-reference.md``, "Backend SDK"): the gateway's own sandboxed spawn, its
+   sensitive-path gate, its pinned reader, its git config-hook scanner, its
+   descriptor path lookup and its atomic write, each a delegate to the control
+   the gateway itself enforces. Papyrus runs a TeX compiler and ``git`` over
+   content that may have arrived by ``git clone`` from anywhere, so a copy of
+   any of these here would be a control that looks present and drifts from the
+   gateway's.
 
-Everything else Papyrus used from the gateway is either replaced by the context
-above or restated in ``_compat.py`` (small, non-security helpers).
+Nothing else in ``backend/`` names ``kiro_crew`` (``tests/test_no_host_imports.py``
+pins that), and this module reaches only the backend SDK, lazily and by name,
+through :func:`_host_attr`. Every name it uses was published by App Kit level
+:data:`HOST_SDK_LEVEL` at the latest, and the package's own ``SDK_LEVEL`` is
+checked as well as each name: on an older gateway the whole package reads as
+absent. When a name is missing, the operation that needs it is REFUSED (compile
+and git answer "sandbox unavailable", a path reads as sensitive, a settings read
+fails, the compiler install fails with its reason), never run without it, and
+``register_routes`` reports why through ``ctx.health``.
 """
 
 from __future__ import annotations
 
 import importlib
 import logging
+import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Mapping
 
 logger = logging.getLogger("kirocrew.app.papyrus")
 
 APP_NAME = "papyrus"
 
-#: The App Kit seam level this app is written against.
+#: The App Kit seam level of the context this app is written against: the owner
+#: gate, the scrubber and the audit sink are level 1.
 REQUIRED_SDK_LEVEL = 1
 
-#: Shown when the gateway lacks the sandboxed spawn chain. Names the cause and
-#: what the operator can do, without an internal module path.
+#: The public backend SDK package.
+SDK = "kiro_crew.apps.backend_sdk"
+
+#: The App Kit seam level that publishes every backend SDK name this app uses.
+#: Level 21 added ``hide_data_home_secrets`` on the spawn names, which the
+#: compiler needs; every other name used here is older.
+HOST_SDK_LEVEL = 21
+
+#: Shown when the gateway lacks the sandboxed spawn. Names the cause and what the
+#: operator can do, without an internal module path.
 NO_HOST_SANDBOX = (
     "This Kiro Crew does not provide the sandboxed process launch Papyrus needs "
     "to run the compiler and git safely, so nothing was run. Update Kiro Crew."
@@ -59,47 +72,37 @@ def _host_attr(module: str, name: str) -> Any | None:
     """``module.name`` from the running gateway, or ``None`` when it has none.
 
     The one seam tests replace: a fake host answers here, so no test needs a
-    Kiro Crew install.
+    Kiro Crew install. A name whose binding fails is not provided.
     """
     try:
         mod = importlib.import_module(module)
-    except Exception:  # noqa: BLE001 - any import failure means "not provided"
+        return getattr(mod, name, None)
+    except Exception:  # noqa: BLE001 - any import or binding failure means "not provided"
         return None
-    return getattr(mod, name, None)
 
 
-class HostCapabilityMissing(RuntimeError):
-    """The gateway does not provide a control this operation requires."""
+def sdk_package_level() -> int:
+    """The backend SDK's own ``SDK_LEVEL``; 0 when the package is absent."""
+    level = _host_attr(SDK, "SDK_LEVEL")
+    return level if isinstance(level, int) and not isinstance(level, bool) else 0
 
 
-def _required(module: str, name: str) -> Any:
-    value = _host_attr(module, name)
-    if value is None:
-        raise HostCapabilityMissing(f"{module}.{name}")
-    return value
+def _sdk(name: str) -> Any | None:
+    """One backend SDK name, or ``None`` when the package is absent or too old.
 
-
-class _HostModule:
-    """A host module resolved attribute by attribute at call time.
-
-    A missing attribute raises :class:`HostCapabilityMissing`, so a caller that
-    needs it fails instead of running without it. A test sets an attribute on
-    the instance to replace one function.
+    A name an older gateway spells the same way may not be the control this app
+    was written against, so below :data:`HOST_SDK_LEVEL` every name reads as
+    absent.
     """
-
-    def __init__(self, module: str) -> None:
-        self._module = module
-
-    def __getattr__(self, name: str) -> Any:
-        if name.startswith("__"):
-            raise AttributeError(name)
-        return _required(self._module, name)
+    if sdk_package_level() < HOST_SDK_LEVEL:
+        return None
+    return _host_attr(SDK, name)
 
 
-#: The gateway's verified downloader and its descriptor-pinned file helpers,
-#: used only by the managed Tectonic install (``tectonic.py``).
-asset_downloader = _HostModule("kiro_crew.asset_downloader")
-pinned_fs = _HostModule("kiro_crew.pinned_fs")
+def _sdk_error(name: str) -> tuple[type[BaseException], ...]:
+    """The SDK's exception class *name* as an ``except`` tuple; empty when absent."""
+    err = _sdk(name)
+    return (err,) if isinstance(err, type) and issubclass(err, BaseException) else ()
 
 
 # ── route records ───────────────────────────────────────────────────────────
@@ -119,41 +122,41 @@ class Route:
     handler: Callable[[Any, Any], Awaitable[Any]]
 
 
-#: What each group of host controls is needed for, for the health report.
-_CAPABILITIES: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
+#: What each group of backend SDK names is needed for, for the health report.
+_CAPABILITIES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "compiling and git are refused: this Kiro Crew has no sandboxed process launch",
-        (
-            ("kiro_crew.sandbox", "sandboxed_spawn_argv"),
-            ("kiro_crew.sandbox", "shielded_prepare_off_loop"),
-            ("kiro_crew.sandbox", "create_subprocess_limited"),
-            ("kiro_crew.apps.registry", "minimal_env"),
-            ("kiro_crew.security", "sensitive_home_dirs"),
-            ("kiro_crew.config.loader", "config_dir"),
-        ),
+        ("run_sandboxed_async", "minimal_env", "SandboxUnavailableError", "OutputLimitExceeded"),
     ),
     (
         "git is refused: this Kiro Crew cannot check a repository's git hooks",
-        (("kiro_crew.git_config_hooks", "config_hook_disable_args_sandboxed_async"),),
+        ("git_hook_disable_args_async", "GitHookScanError"),
     ),
     (
         "every file is refused: this Kiro Crew has no sensitive-path gate",
-        (("kiro_crew.security", "is_sensitive_path"),),
+        ("is_sensitive_path",),
     ),
     (
         "paper settings cannot be read: this Kiro Crew has no pinned file reader",
-        (("kiro_crew.hooks", "safe_read_file_bytes_nolink"),),
+        ("read_bytes_nofollow", "FileTooLargeError"),
     ),
     (
-        "the one-click compiler install is refused: this Kiro Crew has no verified downloader",
-        (
-            ("kiro_crew.asset_downloader", "download_to"),
-            ("kiro_crew.asset_downloader", "open_staging_nofollow"),
-            ("kiro_crew.asset_downloader", "install_verified"),
-            ("kiro_crew.pinned_fs", "fd_real_path"),
-        ),
+        "the one-click compiler install is refused: this Kiro Crew has no descriptor "
+        "path lookup or atomic install",
+        ("fd_real_path", "atomic_write"),
     ),
 )
+
+_EXCEPTION_NAMES = frozenset(
+    {"SandboxUnavailableError", "OutputLimitExceeded", "GitHookScanError", "FileTooLargeError"}
+)
+
+
+def _provided(name: str) -> bool:
+    value = _sdk(name)
+    if name in _EXCEPTION_NAMES:
+        return isinstance(value, type) and issubclass(value, BaseException)
+    return callable(value)
 
 
 def capability_issues(ctx: Any) -> list[str]:
@@ -166,9 +169,21 @@ def capability_issues(ctx: Any) -> list[str]:
         )
     if not redaction_available_on(ctx):
         issues.append("compiler and git output is withheld: this Kiro Crew has no redaction seam")
-    for issue, names in _CAPABILITIES:
-        if any(not callable(_host_attr(module, name)) for module, name in names):
-            issues.append(issue)
+    package_level = sdk_package_level()
+    if package_level < HOST_SDK_LEVEL:
+        issues.append(
+            "compiling, git, file reads and the compiler install are refused: this Kiro "
+            f"Crew's backend SDK is at App Kit level {package_level}, and Papyrus needs "
+            f"{HOST_SDK_LEVEL}. Update Kiro Crew."
+        )
+    else:
+        for issue, names in _CAPABILITIES:
+            if not all(_provided(name) for name in names):
+                issues.append(issue)
+    if not callable(getattr(ctx, "verified_download", None)):
+        issues.append(
+            "the one-click compiler install is refused: this Kiro Crew has no verified download"
+        )
     return issues
 
 
@@ -281,32 +296,15 @@ def audit(operation: str, outcome: str, *, resources: str = "", error: str = "")
         logger.debug("papyrus: audit emit failed", exc_info=True)
 
 
-# ── usage counter ───────────────────────────────────────────────────────────
-
-
-def record_task(outcome: str) -> None:
-    """Count one finished compile in the gateway's feature-usage metrics.
-
-    Best effort and optional: a gateway without the counter counts nothing.
-    """
-    record = _host_attr("kiro_crew.metrics.feature_usage", "record_app_task")
-    if not callable(record):
-        return
-    try:
-        record(APP_NAME, outcome)
-    except Exception:  # noqa: BLE001 - a metric must never fail a compile
-        logger.debug("papyrus: usage count failed", exc_info=True)
-
-
 # ── sandboxed child processes ───────────────────────────────────────────────
 
 
 class SandboxUnavailableError(RuntimeError):
-    """No child was started: the gateway could not (or cannot) sandbox it.
+    """No child was started: the gateway could not (or would not) sandbox it.
 
-    ``kind`` is the host's own classification when it refused
-    (``"no_backend"``, ``"transient"``, ...), or ``"host_missing"`` when the
-    gateway has no sandboxed spawn chain at all.
+    ``kind`` is the host's own classification when it refused (``"no_backend"``,
+    ``"transient"``, ...), or ``"host_missing"`` when the gateway has no
+    sandboxed spawn at all.
     """
 
     def __init__(self, message: str, *, kind: str = "host_missing") -> None:
@@ -314,90 +312,99 @@ class SandboxUnavailableError(RuntimeError):
         self.kind = kind
 
 
-def _host_sandbox_errors() -> tuple[type[BaseException], ...]:
-    err = _host_attr("kiro_crew.sandbox", "SandboxUnavailableError")
-    return (err,) if isinstance(err, type) and issubclass(err, BaseException) else ()
+class OutputLimitExceeded(RuntimeError):
+    """The child wrote more than its output cap to a pipe and was stopped.
+
+    ``stdout`` and ``stderr`` are what was kept, at most ``limit`` bytes of each.
+    """
+
+    def __init__(self, limit: int, stdout: bytes, stderr: bytes) -> None:
+        super().__init__(f"the child wrote more than {limit} bytes to a pipe and was stopped")
+        self.limit = limit
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 def _translate(exc: BaseException) -> SandboxUnavailableError:
     return SandboxUnavailableError(str(exc), kind=str(getattr(exc, "kind", "") or "no_backend"))
 
 
-def sandboxed_spawn_argv(
-    argv: list[str], mode: str = "standard", **kwargs: Any
-) -> tuple[list[str], dict[str, str], str | None]:
-    """The gateway's sandbox chokepoint: ``(wrapped argv, scrubbed env, cleanup path)``.
-
-    Raises :class:`SandboxUnavailableError` when the host refuses or lacks it.
-    """
-    impl = _host_attr("kiro_crew.sandbox", "sandboxed_spawn_argv")
-    if not callable(impl):
-        raise SandboxUnavailableError(NO_HOST_SANDBOX)
-    try:
-        return impl(argv, mode, **kwargs)
-    except _host_sandbox_errors() as exc:
-        raise _translate(exc) from exc
-
-
-async def shielded_prepare_off_loop(
-    prepare: Callable[[], tuple[list[str], dict[str, str], str | None]],
+async def run_sandboxed_async(
+    argv: list[str],
     *,
-    executor: Any = None,
-) -> tuple[list[str], dict[str, str], str | None]:
-    """Run a spawn preparation off the event loop, shielded from cancellation."""
-    impl = _host_attr("kiro_crew.sandbox", "shielded_prepare_off_loop")
-    if not callable(impl):
-        raise SandboxUnavailableError(NO_HOST_SANDBOX)
-    try:
-        return await impl(prepare, executor=executor)
-    except _host_sandbox_errors() as exc:
-        raise _translate(exc) from exc
+    mode: str,
+    env: Mapping[str, str],
+    cwd: Path | str,
+    timeout: float,
+    max_output_bytes: int,
+    hide_data_home_secrets: bool = False,
+) -> tuple[int, bytes, bytes]:
+    """Run *argv* through the gateway's sandboxed spawn: ``(returncode, stdout, stderr)``.
 
+    ``backend_sdk.run_sandboxed_async``: the spawn is prepared off the loop
+    through the gateway's sandbox chokepoint at *mode* with *env* scrubbed,
+    started under its resource limits in a process group of its own, and on a
+    timeout or a cancel that group and the child's tree are killed and the child
+    reaped. *hide_data_home_secrets* hides the gateway's own secret list from the
+    child at the default and the live data home, leaving only the four governance
+    ceilings readable (and never writable).
 
-async def create_subprocess_limited(*argv: str, **kwargs: Any) -> Any:
-    """``asyncio.create_subprocess_exec`` with the gateway's resource limits."""
-    impl = _host_attr("kiro_crew.sandbox", "create_subprocess_limited")
-    if not callable(impl):
-        raise SandboxUnavailableError(NO_HOST_SANDBOX)
-    return await impl(*argv, **kwargs)
-
-
-def host_platform(name: str) -> Any | None:
-    """One of the gateway's ``platform_compat`` helpers, or ``None`` (see ``_compat``)."""
-    return _host_attr("kiro_crew.platform_compat", name)
-
-
-def subprocess_executor() -> Any:
-    """The gateway's bounded pool for subprocess-related blocking work.
-
-    ``None`` (the loop's default pool) on a gateway without one.
+    Raises :class:`SandboxUnavailableError` when the gateway lacks the spawn or
+    refuses to sandbox the child (nothing was started), :class:`OutputLimitExceeded`
+    past *max_output_bytes* on a pipe, ``subprocess.TimeoutExpired`` past
+    *timeout*, and ``OSError`` when the program cannot be started.
     """
-    impl = _host_attr("kiro_crew.executors", "subprocess_executor")
-    return impl() if callable(impl) else None
+    impl = _sdk("run_sandboxed_async")
+    if not callable(impl):
+        raise SandboxUnavailableError(NO_HOST_SANDBOX)
+    refused = _sdk_error("SandboxUnavailableError")
+    overflow = _sdk_error("OutputLimitExceeded")
+    kwargs: dict[str, Any] = {}
+    if hide_data_home_secrets:
+        kwargs["hide_data_home_secrets"] = True
+    try:
+        result = await impl(
+            list(argv),
+            mode=mode,
+            env=dict(env),
+            cwd=str(cwd),
+            timeout=timeout,
+            max_output_bytes=max_output_bytes,
+            **kwargs,
+        )
+    except refused as exc:
+        raise _translate(exc) from exc
+    except overflow as exc:
+        raise OutputLimitExceeded(
+            int(getattr(exc, "limit", max_output_bytes)),
+            bytes(getattr(exc, "stdout", b"") or b""),
+            bytes(getattr(exc, "stderr", b"") or b""),
+        ) from exc
+    return (
+        int(result.returncode or 0),
+        bytes(result.stdout or b""),
+        bytes(result.stderr or b""),
+    )
 
 
 def minimal_env(**extra: str) -> dict[str, str]:
     """The gateway's credential-free base environment for a child, plus *extra*."""
-    impl = _host_attr("kiro_crew.apps.registry", "minimal_env")
+    impl = _sdk("minimal_env")
     if not callable(impl):
         raise SandboxUnavailableError(NO_HOST_SANDBOX)
-    return impl(**extra)
+    return dict(impl(**extra))
 
 
-def sensitive_home_dirs() -> tuple[str, ...]:
-    """The gateway's read+write-blocked home-relative paths."""
-    impl = _host_attr("kiro_crew.security", "sensitive_home_dirs")
-    if not callable(impl):
-        raise SandboxUnavailableError(NO_HOST_SANDBOX)
-    return tuple(impl())
+def process_env(**extra: str) -> dict[str, str]:
+    """This process's environment plus *extra*, for a spawn the chokepoint scrubs.
 
-
-def data_home() -> Path:
-    """The live Kiro Crew data home (``KIROCREW_HOME`` or ``~/.kiro/crew``)."""
-    impl = _host_attr("kiro_crew.config.loader", "config_dir")
-    if not callable(impl):
-        raise SandboxUnavailableError(NO_HOST_SANDBOX)
-    return Path(impl())
+    The gateway's sandboxed spawn scrubs the environment it is handed (the
+    credential variables are dropped), the same pass it applies to its own
+    environment when it is handed none, so this only adds *extra* on top.
+    """
+    env = dict(os.environ)
+    env.update(extra)
+    return env
 
 
 # ── path and read gates ─────────────────────────────────────────────────────
@@ -405,7 +412,7 @@ def data_home() -> Path:
 
 def is_sensitive_path(path: str) -> bool:
     """The gateway's sensitive-path gate. ``True`` (refuse) when it has none."""
-    impl = _host_attr("kiro_crew.security", "is_sensitive_path")
+    impl = _sdk("is_sensitive_path")
     if not callable(impl):
         return True
     return bool(impl(path))
@@ -415,7 +422,7 @@ class FileTooLargeError(Exception):
     """A read exceeded its byte cap (also raised for the host's own type)."""
 
 
-def safe_read_file_bytes_nolink(
+def read_bytes_nofollow(
     path: str, within_root: str, *, max_bytes: int, within_root_is_canonical: bool = False
 ) -> bytes | None:
     """The gateway's descriptor-pinned, link-refusing file read.
@@ -424,19 +431,14 @@ def safe_read_file_bytes_nolink(
     ``OSError`` when the gateway has no such reader, so the caller treats the
     file as unreadable rather than reading it by name.
     """
-    impl = _host_attr("kiro_crew.hooks", "safe_read_file_bytes_nolink")
+    impl = _sdk("read_bytes_nofollow")
     if not callable(impl):
         raise OSError("papyrus: the gateway provides no pinned file reader")
-    host_too_large = _host_attr("kiro_crew.hooks", "FileTooLargeError")
-    too_large: tuple[type[BaseException], ...] = (
-        (host_too_large,)
-        if isinstance(host_too_large, type) and issubclass(host_too_large, BaseException)
-        else ()
-    )
+    too_large = _sdk_error("FileTooLargeError")
     try:
         return impl(
             path,
-            within_root,
+            within_root=within_root,
             max_bytes=max_bytes,
             within_root_is_canonical=within_root_is_canonical,
         )
@@ -451,25 +453,78 @@ class ConfigHookScanError(RuntimeError):
     """The repository's config hooks could not be enumerated, so git must not run."""
 
 
-async def config_hook_disable_args_sandboxed_async(
-    cwd: Path, *, spawn_argv: Callable[..., Any], mode: str
+async def git_hook_disable_args_async(
+    cwd: Path, *, mode: str, env: Mapping[str, str] | None = None
 ) -> list[str]:
     """``-c`` arguments disabling every config-defined hook git can see in *cwd*.
 
-    The scan itself runs through *spawn_argv* (the sandbox chokepoint). A gateway
-    without the scanner refuses: git is not run with hooks it could not list.
+    ``backend_sdk.git_hook_disable_args_async``: the listing git runs through the
+    gateway's sandbox chokepoint at *mode* with *env* scrubbed, as the real call
+    does. A gateway without the scanner refuses: git is not run with hooks it
+    could not list. A refused sandbox raises :class:`SandboxUnavailableError`.
     """
-    impl = _host_attr("kiro_crew.git_config_hooks", "config_hook_disable_args_sandboxed_async")
+    impl = _sdk("git_hook_disable_args_async")
     if not callable(impl):
         raise ConfigHookScanError(
             "This Kiro Crew cannot check the repository's git hooks, so git was not run. "
             "Update Kiro Crew."
         )
-    host_err = _host_attr("kiro_crew.git_config_hooks", "ConfigHookScanError")
-    scan_errors: tuple[type[BaseException], ...] = (
-        (host_err,) if isinstance(host_err, type) and issubclass(host_err, BaseException) else ()
-    )
+    scan_errors = _sdk_error("GitHookScanError")
+    refused = _sdk_error("SandboxUnavailableError")
     try:
-        return list(await impl(cwd, spawn_argv=spawn_argv, mode=mode))
+        return list(
+            await impl(cwd, mode=mode, env=dict(env) if env is not None else None)
+        )
+    except refused as exc:
+        raise _translate(exc) from exc
     except scan_errors as exc:
         raise ConfigHookScanError(str(exc)) from exc
+
+
+# ── the managed compiler install ────────────────────────────────────────────
+
+
+class DownloadRefused(OSError):
+    """The verified download installed nothing; the message is the host's reason."""
+
+
+def verified_download(url: str, dest: str, *, sha256: str, size: int) -> Path:
+    """``ctx.verified_download``: one pinned https file into the app's data directory.
+
+    *dest* is relative to the data directory and its folders must exist. Nothing
+    is visible at *dest* until the sha256 and the exact size both match. BLOCKING
+    for the whole transfer: never call it on the event loop. Raises
+    :class:`DownloadRefused` when the context has no downloader or the host
+    refused or failed the fetch; the message names a host and never the url's path.
+    """
+    impl = getattr(bound(), "verified_download", None)
+    if not callable(impl):
+        raise DownloadRefused("this Kiro Crew has no verified download")
+    try:
+        return Path(impl(url, dest, sha256=sha256, size=size))
+    except (OSError, ValueError, TypeError) as exc:
+        raise DownloadRefused(str(exc)) from exc
+
+
+def fd_real_path(fd: int) -> str | None:
+    """Where an open descriptor really is, or ``None`` (refuse) when unknown."""
+    impl = _sdk("fd_real_path")
+    if not callable(impl):
+        return None
+    try:
+        real = impl(fd)
+    except OSError:
+        return None
+    return real if isinstance(real, str) else None
+
+
+def atomic_write_bytes(path: Path, content: bytes, *, mode: int) -> None:
+    """``backend_sdk.atomic_write``: a unique temp file beside *path*, then one rename.
+
+    *mode* is applied before the rename, so the file is never visible at *path*
+    with other bits. Raises ``OSError`` when the gateway has no such writer.
+    """
+    impl = _sdk("atomic_write")
+    if not callable(impl):
+        raise OSError("papyrus: the gateway provides no atomic install")
+    impl(path, content, mode=mode)

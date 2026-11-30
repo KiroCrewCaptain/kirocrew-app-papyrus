@@ -6,12 +6,12 @@ push commits back. Every git invocation here follows the same three rules as
 :mod:`.latex`:
 
 * **Never on the event loop.** ``git clone`` and ``git push`` are network
-  operations that can take tens of seconds; they are spawned with
-  :func:`asyncio.create_subprocess_exec` and awaited under a timeout.
+  operations that can take tens of seconds; they are spawned through the
+  backend SDK's ``run_sandboxed_async`` and awaited under a timeout.
 * **Sandbox chokepoint.** The repository is agent- and user-influenced content
   whose local hooks and config can execute code, so every spawn routes through
-  the gateway's ``sandboxed_spawn_argv`` (OS isolation + scrubbed env) and
-  spawns through its ``create_subprocess_limited`` (see ``_host``).
+  the backend SDK's ``run_sandboxed_async`` (the gateway's OS isolation, scrubbed
+  env and resource limits; see ``_host``).
 * **No argument smuggling.** The clone URL is matched against a scheme allowlist
   and passed after ``--``, so a value like ``--upload-pack=...`` can never be
   read as an option. The project directory is produced by
@@ -22,14 +22,13 @@ from __future__ import annotations
 
 import asyncio
 import errno
-import functools
 import logging
 import os
 import re
 import shutil
 import stat
+import subprocess
 from dataclasses import dataclass, field
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -38,12 +37,10 @@ from . import _host, procio, store
 from ._fs import atomic_write, rename_with_retry
 from ._host import (
     ConfigHookScanError,
+    OutputLimitExceeded,
     SandboxUnavailableError,
-    config_hook_disable_args_sandboxed_async,
-    create_subprocess_limited,
-    sandboxed_spawn_argv,
-    shielded_prepare_off_loop,
-    subprocess_executor,
+    git_hook_disable_args_async,
+    run_sandboxed_async,
 )
 
 logger = logging.getLogger("kirocrew.app.papyrus")
@@ -347,10 +344,9 @@ async def _git(
     # A hook defined in config (`hook.<name>.command`, git 2.54+) is not reached by the
     # `core.hooksPath` pin below, and its name is the repository's choice, so each one git
     # can see is disabled by name, by the gateway's scanner (see `_host`).
+    env = _git_env()
     try:
-        hook_off = await config_hook_disable_args_sandboxed_async(
-            cwd, spawn_argv=sandboxed_spawn_argv, mode="standard"
-        )
+        hook_off = await git_hook_disable_args_async(cwd, mode="standard", env=env)
     except SandboxUnavailableError as exc:
         # The scan runs through the same sandbox the real call does; a missing backend
         # surfaces the same actionable error here as it does below. Record the refusal in SEL
@@ -433,17 +429,25 @@ async def _git(
         "interactive.diffFilter=",
         *_pack_program_args(args),
     ]
-    # OFF the loop: `sandboxed_spawn_argv` -> `wrap_argv` -> `detect_backend` can
-    # cold-probe the sandbox backend with a synchronous `subprocess.run(...,
-    # timeout=5)`, and on macOS nothing warms that cache first (`prewarm_backend()`
-    # returns early on non-Linux). The first push/pull of the gateway's lifetime
-    # would otherwise stall the single loop — chat, cron and the liveness
-    # heartbeat — for up to five seconds. Same form and reason as `latex._run` and
-    # the gateway's other sandboxed spawns.
+    # The backend SDK's `run_sandboxed_async` prepares the spawn OFF the loop
+    # (`sandboxed_spawn_argv` -> `wrap_argv` -> `detect_backend` can cold-probe the
+    # sandbox backend with a synchronous `subprocess.run(..., timeout=5)`), starts the
+    # child under the gateway's resource limits in a process group of its own, caps
+    # what each pipe keeps, and on a timeout or a cancel kills that group and the
+    # child's tree and reaps it.
+    #
+    # The cap matters because `git` relays sideband progress from a REMOTE, so a
+    # hostile server decides how much arrives — and with a 120s timeout that is a long
+    # window to write to memory at pipe speed. `MAX_OUTPUT_CHARS` bounds what is
+    # DISPLAYED, not what is held. Past the cap the child is stopped.
     try:
-        wrapped, env, cleanup = await shielded_prepare_off_loop(
-            functools.partial(sandboxed_spawn_argv, argv),
-            executor=subprocess_executor(),
+        code, stdout, stderr = await run_sandboxed_async(
+            argv,
+            mode="standard",
+            env=env,
+            cwd=cwd,
+            timeout=timeout,
+            max_output_bytes=procio.MAX_CAPTURED_OUTPUT_BYTES,
         )
     except SandboxUnavailableError as exc:
         # Translated, not bypassed. See `GitSandboxUnavailable` — the wrap is what
@@ -453,82 +457,49 @@ async def _git(
         # clone/commit/push/pull reports "internal error" and names no fix.
         _audit(args[0] if args else "run", str(cwd), "denied", error="sandbox unavailable")
         raise GitSandboxUnavailable(str(exc)) from exc
-    # A push/pull must never block on an interactive credential prompt: the
-    # gateway has no terminal, so the child would hang until the timeout.
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    # `core.gitProxy` names an EXECUTABLE git runs for `git://` remotes, so an
-    # agent-written `core.gitProxy=/path/to/script` plus a `git://` remote is arbitrary
-    # execution — verified against real git (the script ran and wrote its marker).
-    #
-    # It is fixed HERE, in the env, and not with a `-c` override, because `core.gitProxy`
-    # is MULTI-VALUED: `-c` APPENDS a value rather than replacing, git uses the first
-    # match, and the repo's own value is read first. Tested — `-c core.gitProxy=none`
-    # (the obvious remedy), `=` and `=true` ALL still
-    # executed the script, and `git -c core.gitProxy=none config --get-all core.gitProxy`
-    # prints the repo's value *and* ours, which is why. `GIT_PROXY_COMMAND` is the
-    # documented env equivalent and takes precedence over every config scope; verified it
-    # blocks. `true` is a real no-op binary rather than an empty string, since an empty
-    # value is read as a path.
-    env["GIT_PROXY_COMMAND"] = "true"
-    proc: asyncio.subprocess.Process | None = None
-    try:
-        # `create_subprocess_limited`, not `create_subprocess_exec` +
-        # `preexec_fn`: a post-fork preexec forks the threaded gateway and runs
-        # Python in the child before exec. The shim applies the same limits
-        # AFTER exec, where the process is single-threaded.
-        proc = await create_subprocess_limited(
-            *wrapped,
-            cwd=str(cwd),
-            env=env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=platform_compat.IS_POSIX,
-            creationflags=platform_compat.CREATE_NEW_PROCESS_GROUP,
-        )
-        # `read_capped`, not `communicate()`: `git` relays sideband progress from a
-        # REMOTE, so a hostile server decides how much arrives — and with a 120s timeout
-        # that is a long window to write to memory at pipe speed. `MAX_OUTPUT_CHARS`
-        # bounds what is DISPLAYED, not what is held. Same fix, same helper, as the
-        # compiler path in `latex`.
-        stdout, stderr = await asyncio.wait_for(procio.read_capped(proc), timeout=timeout)
-    except asyncio.TimeoutError as exc:
-        if proc is not None and proc.returncode is None:
-            try:
-                await platform_compat.kill_process_tree_async(proc.pid, platform_compat.SIGKILL)
-            except (ProcessLookupError, OSError, ValueError):
-                logger.debug("papyrus: git %s already gone before kill", args[:1])
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=5)
-            except asyncio.TimeoutError:  # pragma: no cover - defensive
-                logger.warning("papyrus: git did not exit after SIGKILL")
+    except subprocess.TimeoutExpired as exc:
         _audit(args[0] if args else "run", str(cwd), "failure", error="timeout")
         raise GitError(f"git {args[0] if args else ''} timed out") from exc
-    except asyncio.CancelledError:
-        # The child runs in its own session, so once this coroutine stops
-        # awaiting it nothing else will stop it: no timeout is left.
-        # kill_and_reap shields the kill, so a repeated cancel cannot skip it.
-        if proc is not None and proc.returncode is None:
-            await platform_compat.kill_and_reap(proc)
-        raise
+    except OutputLimitExceeded as exc:
+        _audit(args[0] if args else "run", str(cwd), "failure", error="output limit")
+        raise GitError(
+            f"git {args[0] if args else ''} printed more than {exc.limit} bytes and was stopped"
+        ) from exc
     except FileNotFoundError as exc:
         _audit(args[0] if args else "run", str(cwd), "failure", error="git not found")
         raise GitError("git is not installed on this host") from exc
-    finally:
-        if cleanup:
-            # Off the loop like the spawn itself. One unlink is a small syscall, but
-            # the rule is about the shape, not the size: an inline syscall here is
-            # what the AST guard in tests/test_routes.py refuses, and exempting
-            # "small" ones is how the next one gets in.
-            await asyncio.get_running_loop().run_in_executor(
-                subprocess_executor(), partial(Path(cleanup).unlink, missing_ok=True)
-            )
-    code = proc.returncode or 0
     _audit(args[0] if args else "run", str(cwd), "ok" if code == 0 else "failure")
     return (
         code,
         (stdout or b"").decode("utf-8", "replace"),
         (stderr or b"").decode("utf-8", "replace"),
     )
+
+
+def _git_env() -> dict[str, str]:
+    """The environment every git child gets, before the chokepoint scrubs it.
+
+    This process's environment, which the gateway's sandboxed spawn scrubs of its
+    credential variables, plus two settings fixed here:
+
+    * ``GIT_TERMINAL_PROMPT=0``: a push or pull must never block on an interactive
+      credential prompt. The gateway has no terminal, so the child would hang until
+      the timeout.
+    * ``GIT_PROXY_COMMAND=true``: ``core.gitProxy`` names an EXECUTABLE git runs for
+      ``git://`` remotes, so an agent-written ``core.gitProxy=/path/to/script`` plus a
+      ``git://`` remote is arbitrary execution — verified against real git (the
+      script ran and wrote its marker). It is fixed in the env, not with a ``-c``
+      override, because ``core.gitProxy`` is MULTI-VALUED: ``-c`` APPENDS a value
+      rather than replacing, git uses the first match, and the repo's own value is
+      read first. Tested — ``-c core.gitProxy=none`` (the obvious remedy), ``=`` and
+      ``=true`` ALL still executed the script. ``GIT_PROXY_COMMAND`` is the
+      documented env equivalent and takes precedence over every config scope;
+      verified it blocks. ``true`` is a real no-op binary rather than an empty
+      string, since an empty value is read as a path.
+
+    Neither name is one the chokepoint's scrub drops, so both reach the child.
+    """
+    return _host.process_env(GIT_TERMINAL_PROMPT="0", GIT_PROXY_COMMAND="true")
 
 
 def divergence_count_args(upstream: str, *, head: str = "HEAD") -> list[str]:

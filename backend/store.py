@@ -42,7 +42,7 @@ from typing import Any
 from . import _compat as platform_compat
 from . import _host
 from ._fs import atomic_write
-from ._host import FileTooLargeError, is_sensitive_path, safe_read_file_bytes_nolink
+from ._host import FileTooLargeError, is_sensitive_path, read_bytes_nofollow
 
 logger = logging.getLogger("kirocrew.app.papyrus")
 
@@ -546,7 +546,7 @@ def _read_config_for_update(project: Path) -> dict[str, Any]:
     when it holds nothing to keep (not valid JSON, or not a JSON object).
 
     A file that exists but cannot be used raises :class:`ConfigUnreadable`. The
-    bytes are read through :func:`safe_read_file_bytes_nolink`, pinned to the
+    bytes are read through :func:`read_bytes_nofollow`, pinned to the
     project root on the opened descriptor: `_config_path` refuses a link at the
     name, but a pull can swap the file for one between that check and the read.
     That read answers ``None`` for an absent file and for every refusal alike
@@ -558,7 +558,7 @@ def _read_config_for_update(project: Path) -> dict[str, Any]:
         return {}
     try:
         root = _canonical_project_root(project)
-        raw = safe_read_file_bytes_nolink(
+        raw = read_bytes_nofollow(
             str(path),
             str(root),
             max_bytes=PROJECT_CONFIG_MAX_BYTES,

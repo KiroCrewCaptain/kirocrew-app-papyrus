@@ -78,6 +78,7 @@
         "rename_paper": "{{name}} এর নাম বদলাও",
         "rename_paper_replaced": "লিস্ট লোড হওয়ার পর এই পেপারটি বদলেছে। লিস্ট এখন হালনাগাদ; নামটি আবার সেভ করতে Enter চাপো।",
         "rename_title_rejected": "দেখা যায় এমন অক্ষর দিয়ে একটি নাম লেখো, অথবা আবার {{name}} দেখাতে ঘরটি খালি করো।",
+        "resize_document_panel": "নথি প্যানেলের আকার বদলান",
         "start_a_paper": "একটি পেপার শুরু করুন",
         "start_a_paper_tip": "প্রমিত article টেমপ্লেট থেকে একটি খালি পেপার তৈরি করুন, বা কোনও git রিমোট থেকে ক্লোন করুন — .tex ফাইল আছে এমন যে কোনওটিই চলবে।",
         "verifying_compiler": "যাচাই করা হচ্ছে…",
@@ -120,13 +121,6 @@
         "warning_count_other": "{{count}}টি সতর্কতা",
         "word_count_one": "{{count}}টি শব্দ",
         "word_count_other": "{{count}}টি শব্দ"
-      }
-    },
-    "specBuilder": {
-      "components": {
-        "specDetail": {
-          "resize_document_panel": "নথি প্যানেলের আকার বদলান"
-        }
       }
     }
   },

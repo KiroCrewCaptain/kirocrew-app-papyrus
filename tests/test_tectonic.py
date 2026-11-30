@@ -1,7 +1,8 @@
 """Tests for Papyrus's managed, digest-pinned Tectonic install (``tectonic.py``).
 
-**No test here reaches the network.** Every download is mocked at the
-``urllib.request`` opener, and :data:`tectonic.SKIP_DOWNLOAD_ENV` is set for the
+**No test here reaches the network.** Every download goes through the fake
+gateway's ``ctx.verified_download`` (``fakehost.FakeDownloader``), whose transport
+is mocked at the ``urllib.request`` opener, and :data:`tectonic.SKIP_DOWNLOAD_ENV` is set for the
 whole module as a second belt: even a test that slipped past the mock would be
 refused before a socket was opened, rather than pulling 22MB in CI.
 
@@ -9,8 +10,8 @@ Coverage targets:
 
   * the platform → asset mapping, including the arm64/aarch64 and AMD64/x86_64
     naming splits, and that an unsupported host degrades rather than raising;
-  * **digest mismatch refusal** — a payload whose sha256 does not match the pin is
-    discarded and nothing is installed;
+  * **digest and size mismatch refusal** — a payload whose sha256 or exact length
+    does not match the pin is discarded and nothing is installed;
   * **archive-traversal refusal** — a malicious ``.tar.gz`` or ``.zip`` (``..``
     members, absolute paths, symlinks) is refused before anything is written,
     which is the whole reason a bare ``extractall`` is not used;
@@ -28,6 +29,8 @@ import asyncio
 import hashlib
 import io
 import os
+import re
+import stat
 import tarfile
 import urllib.error
 import urllib.request
@@ -40,8 +43,8 @@ import pytest
 
 from helpers import make_dir_link, requires_symlinks
 from backend import _compat as platform_compat
-from backend import latex, tectonic
-from fakehost import FakeCtx
+from backend import _host, latex, tectonic
+from fakehost import FakeCtx, FakeHost, VerifiedDownloadError
 
 
 @pytest.fixture(autouse=True)
@@ -141,8 +144,8 @@ def _pin(monkeypatch: pytest.MonkeyPatch, asset: tectonic.TectonicAsset) -> None
 
 
 def _asset_for(body: bytes, *, name: str) -> tectonic.TectonicAsset:
-    """An asset whose pin is the REAL digest of *body*."""
-    return tectonic.TectonicAsset(name, hashlib.sha256(body).hexdigest())
+    """An asset whose pins are the REAL digest and exact size of *body*."""
+    return tectonic.TectonicAsset(name, hashlib.sha256(body).hexdigest(), len(body))
 
 
 def _allow_download(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -247,12 +250,48 @@ class TestPins:
         digests = [a.sha256 for a in tectonic._ASSETS.values()]
         assert len(digests) == len(set(digests))
 
-    def test_every_asset_url_is_https_and_names_the_pinned_tag(self) -> None:
+    def test_every_release_url_is_https_and_names_the_pinned_tag(self) -> None:
+        """The upstream release url is the provenance each pin was computed from."""
         for asset in tectonic._ASSETS.values():
-            assert asset.url.startswith("https://")
+            assert asset.release_url.startswith("https://github.com/tectonic-typesetting/")
             # The tag carries an '@', which must be percent-encoded in the path.
-            assert "tectonic%400.17.0" in asset.url
-            assert asset.name in asset.url
+            assert "tectonic%400.17.0" in asset.release_url
+            assert asset.release_url.endswith("/" + asset.name)
+
+    def test_every_download_url_is_the_mirror_at_one_commit(self) -> None:
+        """The download url is https on a host that serves the bytes directly (the
+        gateway's verified download follows a redirect only on the same host, and a
+        release asset always redirects to another host), and it names ONE commit
+        of the mirror, so the url names exactly one tree."""
+        mirror = re.compile(
+            r"\Ahttps://raw\.githubusercontent\.com/KiroCrewCaptain/kirocrew-tectonic-mirror/"
+            r"(?P<commit>[0-9a-f]{40})/tectonic-(?P<version>[^/]+)/(?P<asset>[^/]+)\Z"
+        )
+        commits = set()
+        for asset in tectonic._ASSETS.values():
+            match = mirror.match(asset.url)
+            assert match is not None, asset.url
+            assert match["version"] == tectonic.TECTONIC_VERSION
+            assert match["asset"] == asset.name
+            commits.add(match["commit"])
+        assert len(commits) == 1, "every asset must come from the same mirror commit"
+
+    def test_every_pin_carries_the_exact_published_size(self) -> None:
+        """The verified download needs an exact length; these are the release's own
+        asset sizes (and the mirror README's table), so a truncated or padded copy
+        is refused even before its digest is compared."""
+        expected = {
+            (tectonic._PLATFORM_DARWIN, tectonic._ARCH_AARCH64): 21704674,
+            (tectonic._PLATFORM_DARWIN, tectonic._ARCH_X86_64): 21790177,
+            (tectonic._PLATFORM_LINUX, tectonic._ARCH_X86_64): 10151914,
+            (tectonic._PLATFORM_LINUX, tectonic._ARCH_AARCH64): 9926834,
+            (tectonic._PLATFORM_WINDOWS, tectonic._ARCH_X86_64): 21060223,
+        }
+        assert set(tectonic._ASSETS) == set(expected)
+        for key, asset in tectonic._ASSETS.items():
+            assert isinstance(asset.size, int) and not isinstance(asset.size, bool), key
+            assert asset.size > 0, key
+            assert asset.size == expected[key], key
 
     def test_the_version_constant_matches_the_release_tag(self) -> None:
         assert tectonic.TECTONIC_RELEASE_TAG.endswith(tectonic.TECTONIC_VERSION)
@@ -304,9 +343,10 @@ class TestInstallPaths:
 
 
 class TestUrlResolution:
-    def test_defaults_to_the_pinned_release_url(self) -> None:
+    def test_defaults_to_the_pinned_mirror_url(self) -> None:
         asset = tectonic._ASSETS[(tectonic._PLATFORM_LINUX, tectonic._ARCH_X86_64)]
         assert tectonic.resolve_url(asset) == asset.url
+        assert asset.url.startswith("https://raw.githubusercontent.com/")
 
     def test_an_https_override_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
         asset = tectonic._ASSETS[(tectonic._PLATFORM_LINUX, tectonic._ARCH_X86_64)]
@@ -635,7 +675,7 @@ class TestProvisionSync:
         NOTHING, and the error names the mismatch."""
         _allow_download(monkeypatch)
         body = _tar_gz({"tectonic": _payload()})
-        wrong = tectonic.TectonicAsset("t.tar.gz", "0" * 63 + "1")
+        wrong = tectonic.TectonicAsset("t.tar.gz", "0" * 63 + "1", len(body))
         _pin(monkeypatch, wrong)
         monkeypatch.setattr(tectonic, "binary_name", lambda: "tectonic")
         with _serve(body):
@@ -679,12 +719,12 @@ class TestProvisionSync:
     def test_a_digest_mismatch_is_refused_before_extraction(
         self, data_root: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The archive arrives through `asset_downloader.download_to`, which puts
-        nothing at the archive path until the pin matches. So the extractor never
-        sees the bytes of a refused transfer."""
+        """The archive arrives through `ctx.verified_download`, which puts nothing at
+        the archive path until the pins match. So the extractor never sees the bytes
+        of a refused transfer."""
         _allow_download(monkeypatch)
         body = _tar_gz({"tectonic": _payload()})
-        _pin(monkeypatch, tectonic.TectonicAsset("t.tar.gz", "0" * 63 + "1"))
+        _pin(monkeypatch, tectonic.TectonicAsset("t.tar.gz", "0" * 63 + "1", len(body)))
         monkeypatch.setattr(tectonic, "binary_name", lambda: "tectonic")
         extract = mock.Mock()
         monkeypatch.setattr(tectonic, "_extract", extract)
@@ -709,24 +749,95 @@ class TestProvisionSync:
         assert str(tectonic.provision_state()["error"]).startswith("archive rejected: ")
         assert not tectonic.binary_path().exists()
 
-    def test_the_transfer_goes_through_the_shared_downloader_with_the_pin(
-        self, data_root: Path, monkeypatch: pytest.MonkeyPatch
+    def test_the_transfer_goes_through_the_contexts_verified_download_with_the_pins(
+        self, data_root: Path, app_ctx: FakeCtx
     ) -> None:
-        """One place answers "did we verify this before installing it?". Cross-host
-        redirects stay allowed: the pinned GitHub release url 302s to its asset host."""
-        asset = tectonic.TectonicAsset("t.tar.gz", "a" * 64)
-        archive = data_root / "t.tar.gz"
-        with mock.patch.object(
-            tectonic.asset_downloader,
-            "download_to",
-            return_value=(False, "HTTPS download failed: x"),
-        ) as shared:
-            ok, error = tectonic._download_to(asset, archive)
-        assert ok is False and error == "Tectonic t.tar.gz: HTTPS download failed: x"
+        """One place answers "did we verify this before installing it?": the
+        gateway's verified download, handed the asset's sha256 AND exact size, and a
+        destination relative to the app's own data directory."""
+        asset = tectonic.TectonicAsset("t.tar.gz", "a" * 64, 1234)
+        work = data_root / "vendor" / "tectonic" / ".provision.abc"
+        work.mkdir(parents=True)
+        archive = work / "t.tar.gz"
+        shared = mock.Mock(
+            side_effect=VerifiedDownloadError("HTTPS download failed: x from https://host")
+        )
+        app_ctx.verified_download = shared
+        ok, error = tectonic._download_to(asset, archive)
+        assert ok is False
+        assert error == "Tectonic t.tar.gz: HTTPS download failed: x from https://host"
+        shared.assert_called_once()
         args, kwargs = shared.call_args
-        assert args == (archive, tectonic.resolve_url(asset))
-        assert kwargs["sha256"] == asset.sha256
-        assert kwargs["allow_cross_host_redirects"] is True
+        assert args == (tectonic.resolve_url(asset), "vendor/tectonic/.provision.abc/t.tar.gz")
+        assert kwargs == {"sha256": asset.sha256, "size": asset.size}
+        assert not archive.exists()
+
+    def test_a_successful_transfer_reports_the_whole_asset(
+        self, data_root: Path, app_ctx: FakeCtx
+    ) -> None:
+        body = b"archive bytes"
+        asset = _asset_for(body, name="t.tar.gz")
+        archive = data_root / "t.tar.gz"
+        with _serve(body):
+            ok, error = tectonic._download_to(asset, archive)
+        assert (ok, error) == (True, "")
+        assert archive.read_bytes() == body
+        state = tectonic.provision_state()
+        assert (state["bytes_downloaded"], state["bytes_total"]) == (len(body), len(body))
+
+    def test_a_destination_outside_the_data_dir_is_refused_before_any_fetch(
+        self, data_root: Path, app_ctx: FakeCtx, tmp_path: Path
+    ) -> None:
+        shared = mock.Mock()
+        app_ctx.verified_download = shared
+        outside = tmp_path / "elsewhere" / "t.tar.gz"
+        ok, error = tectonic._download_to(_asset_for(b"x", name="t.tar.gz"), outside)
+        assert ok is False
+        assert "outside the app's data" in error
+        assert not shared.called
+
+    def test_a_context_without_the_verified_download_refuses_with_a_reason(
+        self, data_root: Path, app_ctx: FakeCtx
+    ) -> None:
+        """An older gateway (below App Kit level 20) has no downloader: the install
+        is refused and says why, it never falls back to a fetch of its own."""
+        app_ctx.verified_download = None
+        with pytest.raises(_host.DownloadRefused, match="no verified download"):
+            _host.verified_download("https://host/x", "x", sha256="a" * 64, size=1)
+        ok, error = tectonic._download_to(_asset_for(b"x", name="t.tar.gz"), data_root / "t.tar.gz")
+        assert ok is False
+        assert error == "Tectonic t.tar.gz: this Kiro Crew has no verified download"
+        assert not (data_root / "t.tar.gz").exists()
+
+    def test_the_provision_reports_a_missing_downloader(
+        self, data_root: Path, app_ctx: FakeCtx, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _allow_download(monkeypatch)
+        _pin(monkeypatch, _asset_for(b"x", name="t.tar.gz"))
+        app_ctx.verified_download = None
+        assert tectonic.provision_sync(attempts=1) is False
+        assert "no verified download" in str(tectonic.provision_state()["error"])
+        assert not tectonic.binary_path().exists()
+
+    @pytest.mark.parametrize("delta", [1, -1])
+    def test_a_size_mismatch_installs_nothing(
+        self, data_root: Path, monkeypatch: pytest.MonkeyPatch, delta: int
+    ) -> None:
+        """The exact size is a pin of its own: a body one byte shorter or longer
+        than the pinned size is refused even though its digest is the real one."""
+        _allow_download(monkeypatch)
+        body = _tar_gz({"tectonic": _payload()})
+        real = _asset_for(body, name="t.tar.gz")
+        _pin(monkeypatch, tectonic.TectonicAsset(real.name, real.sha256, len(body) + delta))
+        monkeypatch.setattr(tectonic, "binary_name", lambda: "tectonic")
+        extract = mock.Mock()
+        monkeypatch.setattr(tectonic, "_extract", extract)
+        with _serve(body):
+            assert tectonic.provision_sync(attempts=1) is False
+        assert not extract.called, "bytes of the wrong length reached the extractor"
+        assert not tectonic.binary_path().exists()
+        assert tectonic.provision_state()["state"] == tectonic.STATE_ERROR
+        assert "bytes" in str(tectonic.provision_state()["error"])
 
     def test_an_archive_without_the_binary_is_refused(
         self, data_root: Path, monkeypatch: pytest.MonkeyPatch
@@ -840,10 +951,106 @@ class TestProvisionSync:
         body = _tar_gz({"tectonic": _payload()})
         _pin(monkeypatch, _asset_for(body, name="t.tar.gz"))
         monkeypatch.setattr(tectonic, "binary_name", lambda: "tectonic")
+        recorded: list[tuple[int, int]] = []
+        real_set_progress = tectonic._set_progress
+
+        def _record(downloaded: int, total: int) -> None:
+            recorded.append((downloaded, total))
+            real_set_progress(downloaded, total)
+
+        monkeypatch.setattr(tectonic, "_set_progress", _record)
         with _serve(body):
             assert tectonic.provision_sync(attempts=1) is True
         state = tectonic.provision_state()
         assert int(state["bytes_downloaded"]) == len(body)  # type: ignore[arg-type]
+        assert int(state["bytes_total"]) == len(body)  # type: ignore[arg-type]
+        # The total is known from the pin before the first byte arrives, so the UI
+        # can show a determinate line from the start, and it ends on the whole asset.
+        assert recorded[0] == (0, len(body))
+        assert recorded[-1] == (len(body), len(body))
+        assert all(total == len(body) and 0 <= done <= total for done, total in recorded)
+
+    def test_progress_counts_the_bytes_in_the_download_folder(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The verified download reports no progress, so the line is read from the
+        private download folder: the bytes written there so far, capped at the
+        pinned size."""
+        folder = tmp_path / "work"
+        folder.mkdir()
+        (folder / ".kc-dl.lock").write_bytes(b"")
+        monkeypatch.setattr(tectonic, "_PROGRESS_POLL_SECS", 0.01)
+
+        def _first_tick(written: int, total: int) -> tuple[int, int]:
+            (folder / ".staging.kc-dl").write_bytes(b"x" * written)
+            recorded: list[tuple[int, int]] = []
+            ticked = tectonic.threading.Event()
+
+            def _record(done_bytes: int, total_bytes: int) -> None:
+                recorded.append((done_bytes, total_bytes))
+                ticked.set()
+
+            monkeypatch.setattr(tectonic, "_set_progress", _record)
+            done = tectonic.threading.Event()
+            poller = tectonic.threading.Thread(
+                target=tectonic._poll_progress, args=(folder, total, done), daemon=True
+            )
+            poller.start()
+            try:
+                assert ticked.wait(10), "the poller never published progress"
+            finally:
+                done.set()
+                poller.join(timeout=10)
+            assert not poller.is_alive(), "the poller did not stop once the download ended"
+            return recorded[0]
+
+        assert _first_tick(300, 1000) == (300, 1000)
+        assert _first_tick(5000, 1000) == (1000, 1000), "progress must never pass the pin"
+
+    def test_a_complete_download_reads_as_verifying_until_the_pins_are_checked(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every byte written while the host still checks the sha256 and size is the
+        ``verifying`` state the UI names; a job in any other state is left alone."""
+        folder = tmp_path / "work"
+        folder.mkdir()
+        (folder / ".staging.kc-dl").write_bytes(b"x" * 1000)
+        monkeypatch.setattr(tectonic, "_PROGRESS_POLL_SECS", 0.01)
+        real_set_progress = tectonic._set_progress
+        for start, expected in (
+            (tectonic.STATE_DOWNLOADING, tectonic.STATE_VERIFYING),
+            (tectonic.STATE_ERROR, tectonic.STATE_ERROR),
+        ):
+            tectonic.reset_provision_state()
+            tectonic._set_state(start, attempt=2)
+            ticked = tectonic.threading.Event()
+            ticks: list[int] = []
+
+            def _record(done_bytes: int, total_bytes: int, _ticked=ticked, _ticks=ticks) -> None:
+                real_set_progress(done_bytes, total_bytes)
+                _ticks.append(done_bytes)
+                # The second tick starts after the first one's state check ran, so
+                # the job's state below is the poller's answer, not its start.
+                if len(_ticks) >= 2:
+                    _ticked.set()
+
+            monkeypatch.setattr(tectonic, "_set_progress", _record)
+            done = tectonic.threading.Event()
+            poller = tectonic.threading.Thread(
+                target=tectonic._poll_progress, args=(folder, 1000, done), daemon=True
+            )
+            poller.start()
+            try:
+                assert ticked.wait(10), "the poller never published progress"
+                for _ in range(1000):
+                    if tectonic.provision_state()["state"] == expected:
+                        break
+                    tectonic.time.sleep(0.01)  # flake-ok: bounded poll of a worker thread's state
+            finally:
+                done.set()
+                poller.join(timeout=10)
+            state = tectonic.provision_state()
+            assert (state["state"], state["attempt"]) == (expected, 2)
 
 
 class TestBackgroundProvisioning:
@@ -1379,7 +1586,19 @@ class TestTheInstalledBytesAreTheValidatedBytes:
             if fd is not None:
                 os.close(fd)
 
-        monkeypatch.setattr(tectonic.pinned_fs, "fd_real_path", lambda _fd: None)
+        monkeypatch.setattr(tectonic._host, "fd_real_path", lambda _fd: None)
+        assert tectonic._open_inside(real, os.path.realpath(tree)) is None
+
+    def test_containment_fails_closed_on_a_gateway_without_the_lookup(
+        self, tmp_path: Path, fake_host: FakeHost
+    ) -> None:
+        """No backend SDK ``fd_real_path``: containment cannot be witnessed, so no
+        descriptor is handed out."""
+        tree = tmp_path / "unpacked"
+        tree.mkdir()
+        real = tree / tectonic.binary_name()
+        real.write_bytes(_small())
+        fake_host.remove("fd_real_path")
         assert tectonic._open_inside(real, os.path.realpath(tree)) is None
 
     def test_a_directory_never_yields_a_descriptor(self, tmp_path: Path) -> None:
@@ -1419,20 +1638,20 @@ class TestTheInstalledBytesAreTheValidatedBytes:
 
 
 class TestInstallStagingRefusesAPlantedLink:
-    """The staging write must not follow a link planted at its predictable name.
+    """The install must not write through, or install, anything planted beside it.
 
-    `_install_binary` stages at `.{target}.{pid}.tmp`, a predictable name in a
-    directory a local writer may reach. The by-name-only version opened it
-    `open(staging, "wb")`, which follows a symlink and truncates whatever it
-    points at — an arbitrary-file overwrite the old `shutil.move` did not have,
-    and the exact defect both blocking review lanes raised. The create now goes
-    through `asset_downloader.open_staging_nofollow`, so a planted link is
-    removed-as-a-link / refused rather than written through, and the exec mode is
-    applied with `fchmod` through the descriptor.
+    An earlier `_install_binary` staged at `.{target}.{pid}.tmp`, a predictable
+    name in a directory a local writer may reach, and a plain `open(staging, "wb")`
+    there followed a planted symlink and truncated whatever it pointed at. The
+    install now goes through the backend SDK's `atomic_write`, which writes a
+    fresh `O_EXCL` temp file under a random name beside the target, applies the
+    mode BEFORE its one rename, and removes the temp on failure. So nothing at the
+    old predictable name is opened, followed or renamed, and the bytes that land
+    are the descriptor's.
     """
 
     @requires_symlinks
-    def test_a_symlink_planted_at_the_staging_name_is_not_followed(
+    def test_a_symlink_planted_at_the_old_staging_name_is_not_followed(
         self, tmp_path: Path
     ) -> None:
         source = tmp_path / "src"
@@ -1454,19 +1673,19 @@ class TestInstallStagingRefusesAPlantedLink:
         finally:
             os.close(fd)
 
-        # The victim is untouched: the staging link was removed as a link, not
-        # written through.
+        # The victim is untouched: nothing wrote through the planted link.
         assert victim.read_bytes() == b"do-not-touch"
+        # The link itself is left as it was, never renamed onto the target.
+        assert staging.is_symlink()
+        assert not target.is_symlink()
         # And the install still succeeded onto its own name.
         assert target.read_bytes() == b"\x7fELFgenuine-install"
 
-    @pytest.mark.skipif(os.name == "nt", reason="the staging handle is closed before the rename")
-    def test_a_file_swapped_in_at_the_staging_name_before_the_rename_is_not_installed(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    def test_a_file_planted_at_the_old_staging_name_is_not_installed(
+        self, tmp_path: Path
     ) -> None:
-        """The rename is by name. A different file put at the staging name after
-        the copy and before the rename must not reach the target: the installed
-        name is compared to the inode the bytes were written through."""
+        """A file put at the predictable staging name before or during the install
+        never reaches the target: the bytes installed are the descriptor's."""
         source = tmp_path / "src"
         source.write_bytes(b"\x7fELFgenuine-install")
         fd = os.open(source, os.O_RDONLY)
@@ -1475,18 +1694,100 @@ class TestInstallStagingRefusesAPlantedLink:
         install_dir.mkdir()
         target = install_dir / tectonic.binary_name()
         staging = install_dir / f".{target.name}.{os.getpid()}.tmp"
-        real_fchmod = platform_compat.fchmod_safe
+        staging.write_bytes(b"not the validated bytes")
 
-        def _swap_after_write(fileno: int, mode: int) -> None:
-            real_fchmod(fileno, mode)
-            staging.unlink()
-            staging.write_bytes(b"not the validated bytes")
-
-        monkeypatch.setattr(tectonic.platform_compat, "fchmod_safe", _swap_after_write)
         try:
-            with pytest.raises(OSError, match="replaced during the transfer"):
+            tectonic._install_binary(fd, target)
+        finally:
+            os.close(fd)
+        assert target.read_bytes() == b"\x7fELFgenuine-install"
+        assert staging.read_bytes() == b"not the validated bytes"
+
+    def test_the_install_is_the_gateways_atomic_write_of_the_descriptors_bytes(
+        self, tmp_path: Path, fake_host: FakeHost
+    ) -> None:
+        """One call to the host's atomic write, with the bytes read from the
+        validated descriptor and the binary's mode, so the mode is applied by the
+        writer before its rename and nothing else writes at the target."""
+        source = tmp_path / "src"
+        source.write_bytes(b"\x7fELFgenuine-install")
+        fd = os.open(source, os.O_RDONLY)
+        # Move the descriptor's offset: the install must read from the start.
+        os.read(fd, 3)
+        writer = mock.Mock()
+        fake_host.set("atomic_write", writer)
+        target = tmp_path / "install" / tectonic.binary_name()
+        try:
+            tectonic._install_binary(fd, target)
+        finally:
+            os.close(fd)
+        writer.assert_called_once_with(target, b"\x7fELFgenuine-install", mode=tectonic._BINARY_MODE)
+
+    @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+    def test_the_mode_is_applied_before_the_binary_is_visible(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The file is never observable at its final path without its exec bit:
+        whatever is renamed onto the target already carries the binary's mode, and
+        it is renamed from a fresh temp, never from the predictable staging name."""
+        source = tmp_path / "src"
+        source.write_bytes(b"\x7fELFgenuine-install")
+        fd = os.open(source, os.O_RDONLY)
+        install_dir = tmp_path / "install"
+        target = install_dir / tectonic.binary_name()
+        seen: list[tuple[str, int]] = []
+        real_replace = os.replace
+
+        def _replace(src: "os.PathLike[str] | str", dst: "os.PathLike[str] | str") -> None:
+            if Path(dst) == target:
+                seen.append((Path(src).name, stat.S_IMODE(os.stat(src).st_mode)))
+            real_replace(src, dst)
+
+        monkeypatch.setattr(os, "replace", _replace)
+        try:
+            tectonic._install_binary(fd, target)
+        finally:
+            os.close(fd)
+        assert len(seen) == 1
+        name, mode = seen[0]
+        assert mode == tectonic._BINARY_MODE
+        assert name != f".{target.name}.{os.getpid()}.tmp"
+        assert stat.S_IMODE(target.stat().st_mode) == tectonic._BINARY_MODE
+        assert sorted(p.name for p in install_dir.iterdir()) == [target.name], (
+            "the install left a temp file behind"
+        )
+
+    def test_a_gateway_without_the_atomic_write_installs_nothing(
+        self, tmp_path: Path, fake_host: FakeHost
+    ) -> None:
+        source = tmp_path / "src"
+        source.write_bytes(b"\x7fELFgenuine-install")
+        fd = os.open(source, os.O_RDONLY)
+        fake_host.remove("atomic_write")
+        target = tmp_path / "install" / tectonic.binary_name()
+        try:
+            with pytest.raises(OSError, match="no atomic install"):
                 tectonic._install_binary(fd, target)
         finally:
             os.close(fd)
         assert not target.exists()
-        assert not staging.exists()
+
+    def test_a_backend_sdk_below_the_required_level_installs_nothing(
+        self, tmp_path: Path, fake_host: FakeHost
+    ) -> None:
+        """An older gateway may spell the name the same way and mean another control,
+        so below the level Papyrus was written against the writer reads as absent."""
+        source = tmp_path / "src"
+        source.write_bytes(b"\x7fELFgenuine-install")
+        fd = os.open(source, os.O_RDONLY)
+        writer = mock.Mock()
+        fake_host.set("atomic_write", writer)
+        fake_host.set("SDK_LEVEL", _host.HOST_SDK_LEVEL - 1)
+        target = tmp_path / "install" / tectonic.binary_name()
+        try:
+            with pytest.raises(OSError, match="no atomic install"):
+                tectonic._install_binary(fd, target)
+        finally:
+            os.close(fd)
+        assert not writer.called
+        assert not target.exists()

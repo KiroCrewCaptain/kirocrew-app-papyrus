@@ -77,6 +77,7 @@
         "rename_paper": "重命名 {{name}}",
         "rename_paper_replaced": "列表加载后这篇论文已发生变化。列表现已更新；请再次按 Enter 保存名称。",
         "rename_title_rejected": "请输入包含可见字符的名称，或清空输入框以重新显示 {{name}}。",
+        "resize_document_panel": "调整文档面板大小",
         "start_a_paper": "开始一篇论文",
         "start_a_paper_tip": "用标准 article 模板新建一篇空白论文，或从 git 远端克隆一篇——只要含有 .tex 文件即可。",
         "verifying_compiler": "正在校验……",
@@ -116,13 +117,6 @@
         "session_title": "Papyrus：{{name}}",
         "warning_count_other": "{{count}} 个警告",
         "word_count_other": "{{count}} 个词"
-      }
-    },
-    "specBuilder": {
-      "components": {
-        "specDetail": {
-          "resize_document_panel": "调整文档面板大小"
-        }
       }
     }
   },

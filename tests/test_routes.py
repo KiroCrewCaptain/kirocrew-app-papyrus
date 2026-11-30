@@ -287,10 +287,25 @@ class TestRouteRegistration:
         assert any("owner gate" in issue for issue in ctx.health.issues)
 
     def test_a_gateway_without_the_sandbox_is_reported_degraded(self, fake_host, tmp_path: Path) -> None:
-        fake_host.remove("kiro_crew.sandbox", "sandboxed_spawn_argv")
+        fake_host.remove("run_sandboxed_async")
         ctx = FakeCtx(data_dir=tmp_path)
         routes.register_routes(ctx)
         assert any("sandboxed process launch" in issue for issue in ctx.health.issues)
+
+    def test_a_backend_sdk_below_level_21_is_reported_degraded(self, fake_host, tmp_path: Path) -> None:
+        """Below level 21 the spawn cannot hide the data home's secrets, so every SDK
+        name reads as absent and the operator is told which level is needed."""
+        fake_host.set("SDK_LEVEL", 20)
+        ctx = FakeCtx(data_dir=tmp_path)
+        routes.register_routes(ctx)
+        assert ctx.health.status == "degraded"
+        assert any("App Kit level 20" in issue and "21" in issue for issue in ctx.health.issues)
+
+    def test_a_context_without_the_verified_download_is_reported_degraded(self, tmp_path: Path) -> None:
+        ctx = FakeCtx(data_dir=tmp_path)
+        ctx.verified_download = None
+        routes.register_routes(ctx)
+        assert any("verified download" in issue for issue in ctx.health.issues)
 
 
 # ── project-name authorization ───────────────────────────────────────────────

@@ -1,16 +1,18 @@
 """Papyrus's use of the gateway's controls, and its refusals when they are missing.
 
-``backend/_host.py`` is the one place Papyrus reaches the gateway. These tests
-pin three things the rest of the suite takes for granted:
+``backend/_host.py`` is the one place Papyrus reaches the gateway, through the
+public backend SDK. These tests pin three things the rest of the suite takes for
+granted:
 
-* each control is the HOST's (a spawn goes through the host's chokepoint, a git
-  call carries the host scanner's hook-disable arguments, a compile is counted in
-  the host's usage metric);
+* each control is the HOST's (a spawn goes through the host's sandboxed spawn, a
+  git call carries the host scanner's hook-disable arguments, the compiler asks
+  the host to hide the data home's secrets);
 * each missing control REFUSES the operation that needs it, never runs it
-  without (fail closed);
+  without (fail closed), and so does a backend SDK older than the level this app
+  needs;
 * the cases ported from Kiro Crew's cross-app tests that named Papyrus
   (``test_git_config_hooks.py``, ``test_windows_extended_prefix_containment.py``,
-  ``test_regex_anchor_contract.py``, ``metrics/test_feature_usage.py``).
+  ``test_regex_anchor_contract.py``).
 """
 
 from __future__ import annotations
@@ -24,10 +26,9 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from aiohttp.test_utils import make_mocked_request
 
-from backend import _host, gitops, latex, routes, store, tectonic
-from fakehost import FakeCtx, FakeHost
+from backend import _host, gitops, latex, procio, routes, store, tectonic
+from fakehost import FakeCtx, FakeHost, GitHookScanError
 from fakehost import SandboxUnavailableError as HostSandboxError
 
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
@@ -40,103 +41,228 @@ def repo(tmp_path: Path) -> Path:
     return project
 
 
-# ── the sandbox chokepoint ──────────────────────────────────────────────────
+def _paper(tmp_path: Path) -> Path:
+    project = tmp_path / "p"
+    project.mkdir()
+    (project / "main.tex").write_text("\\documentclass{article}", encoding="utf-8")
+    return project
 
 
+async def _run_sandboxed(cwd: Path, **kw):  # noqa: ANN003, ANN202
+    return await _host.run_sandboxed_async(
+        ["git", "status"],
+        mode=kw.pop("mode", "standard"),
+        env={},
+        cwd=cwd,
+        timeout=5,
+        max_output_bytes=1024,
+        **kw,
+    )
+
+
+# ── the sandboxed spawn ─────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
 class TestSandboxTranslation:
-    def test_the_hosts_refusal_becomes_the_apps_own_type(self, fake_host: FakeHost) -> None:
+    async def test_the_hosts_refusal_becomes_the_apps_own_type(
+        self, fake_host: FakeHost, tmp_path: Path
+    ) -> None:
         fake_host.sandbox.refuse = HostSandboxError("no backend here", kind="no_backend")
         with pytest.raises(_host.SandboxUnavailableError) as caught:
-            _host.sandboxed_spawn_argv(["git", "status"], "standard")
+            await _run_sandboxed(tmp_path)
         assert caught.value.kind == "no_backend"
         assert "no backend here" in str(caught.value)
 
-    def test_a_gateway_without_the_chokepoint_refuses(self, fake_host: FakeHost) -> None:
-        fake_host.remove("kiro_crew.sandbox", "sandboxed_spawn_argv")
+    async def test_a_gateway_without_the_spawn_refuses(
+        self, fake_host: FakeHost, tmp_path: Path
+    ) -> None:
+        fake_host.remove("run_sandboxed_async")
         with pytest.raises(_host.SandboxUnavailableError) as caught:
-            _host.sandboxed_spawn_argv(["git", "status"])
+            await _run_sandboxed(tmp_path)
         assert caught.value.kind == "host_missing"
 
-    @pytest.mark.asyncio
+    async def test_a_backend_sdk_below_level_21_reads_as_absent(
+        self, fake_host: FakeHost, tmp_path: Path
+    ) -> None:
+        """A name an older SDK spells the same way may not be the control this app was
+        written against, so nothing is spawned through it."""
+        fake_host.set("SDK_LEVEL", 20)
+        with pytest.raises(_host.SandboxUnavailableError) as caught:
+            await _run_sandboxed(tmp_path)
+        assert caught.value.kind == "host_missing"
+        assert fake_host.sandbox.calls == []
+        assert _host.is_sensitive_path(str(tmp_path / "anything")) is True
+
+    async def test_a_gateway_without_the_sdk_package_refuses(
+        self, fake_host: FakeHost, tmp_path: Path
+    ) -> None:
+        fake_host.remove("SDK_LEVEL")
+        with pytest.raises(_host.SandboxUnavailableError):
+            await _run_sandboxed(tmp_path)
+        assert fake_host.sandbox.calls == []
+
+    async def test_the_hosts_output_limit_becomes_the_apps_own_type(
+        self, fake_host: FakeHost, tmp_path: Path
+    ) -> None:
+        from fakehost import OutputLimitExceeded as HostLimit
+
+        fake_host.sandbox.result = HostLimit(["git"], 4, b"kept", b"")
+        with pytest.raises(_host.OutputLimitExceeded) as caught:
+            await _run_sandboxed(tmp_path)
+        assert (caught.value.limit, caught.value.stdout, caught.value.stderr) == (4, b"kept", b"")
+
     async def test_compile_reports_a_missing_sandbox_and_runs_nothing(
         self, fake_host: FakeHost, tmp_path: Path
     ) -> None:
-        project = tmp_path / "p"
-        project.mkdir()
-        (project / "main.tex").write_text("\\documentclass{article}", encoding="utf-8")
-        fake_host.remove("kiro_crew.sandbox", "sandboxed_spawn_argv")
-        spawn = mock.AsyncMock()
-        fake_host.table[("kiro_crew.sandbox", "create_subprocess_limited")] = spawn
-        with mock.patch.object(latex, "find_compiler", mock.AsyncMock(return_value="/usr/bin/pdflatex")):
-            result = await latex.compile_project(project, "main.tex")
-        assert result.sandbox_error and not result.ok
-        assert not spawn.called
-
-    @pytest.mark.asyncio
-    async def test_compile_reports_a_missing_base_environment(
-        self, fake_host: FakeHost, tmp_path: Path
-    ) -> None:
-        """No credential-free environment to hand the child: nothing is started."""
-        project = tmp_path / "p"
-        project.mkdir()
-        (project / "main.tex").write_text("\\documentclass{article}", encoding="utf-8")
-        fake_host.remove("kiro_crew.apps.registry", "minimal_env")
+        project = _paper(tmp_path)
+        fake_host.remove("run_sandboxed_async")
         with mock.patch.object(latex, "find_compiler", mock.AsyncMock(return_value="/usr/bin/pdflatex")):
             result = await latex.compile_project(project, "main.tex")
         assert result.sandbox_error and not result.ok
         assert fake_host.sandbox.calls == []
 
-    @pytest.mark.asyncio
-    async def test_git_refuses_without_the_chokepoint(self, fake_host: FakeHost, repo: Path) -> None:
-        fake_host.remove("kiro_crew.sandbox", "sandboxed_spawn_argv")
+    async def test_compile_reports_a_missing_base_environment(
+        self, fake_host: FakeHost, tmp_path: Path
+    ) -> None:
+        """No credential-free environment to hand the child: nothing is started."""
+        project = _paper(tmp_path)
+        fake_host.remove("minimal_env")
+        with mock.patch.object(latex, "find_compiler", mock.AsyncMock(return_value="/usr/bin/pdflatex")):
+            result = await latex.compile_project(project, "main.tex")
+        assert result.sandbox_error and not result.ok
+        assert fake_host.sandbox.calls == []
+
+    async def test_git_refuses_without_the_spawn(self, fake_host: FakeHost, repo: Path) -> None:
+        fake_host.remove("run_sandboxed_async")
         with pytest.raises(gitops.GitSandboxUnavailable):
             await gitops._git(["status"], cwd=repo)
+        assert all(call.argv[:2] == ["git", "config"] for call in fake_host.sandbox.calls)
 
-    @pytest.mark.asyncio
     async def test_the_compiler_runs_in_strict_mode_and_git_in_standard(
         self, fake_host: FakeHost, repo: Path
     ) -> None:
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(return_value=(b"", b""))
-        proc.returncode = 0
-        fake_host.table[("kiro_crew.sandbox", "create_subprocess_limited")] = mock.AsyncMock(
-            return_value=proc
-        )
+        fake_host.sandbox.result = (0, b"", b"")
         await latex._run(["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile")
         await gitops._git(["status"], cwd=repo)
-        modes = {call.argv[0]: call.mode for call in fake_host.sandbox.calls}
-        assert modes["pdflatex"] == "strict"
-        assert modes["git"] == "standard"
+        modes = {(call.argv[0], call.mode) for call in fake_host.sandbox.calls}
+        assert modes == {("pdflatex", "strict"), ("git", "standard")}
+
+    async def test_only_the_compiler_hides_the_data_home_secrets(
+        self, fake_host: FakeHost, repo: Path
+    ) -> None:
+        """The compile asks the host for its whole secret list; git, which needs
+        ``~/.ssh`` for a push, asks for none, as before."""
+        fake_host.sandbox.result = (0, b"", b"")
+        await latex._run(["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile")
+        await gitops._git(["status"], cwd=repo)
+        hidden = {
+            call.argv[0]: call.kwargs.get("hide_data_home_secrets")
+            for call in fake_host.sandbox.calls
+            if call.argv[:2] != ["git", "config"]
+        }
+        assert hidden == {"pdflatex": True, "git": False}
+        assert not any("extra_hidden_dirs" in call.kwargs for call in fake_host.sandbox.calls)
+
+    async def test_both_spawns_cap_what_each_pipe_keeps(self, fake_host: FakeHost, repo: Path) -> None:
+        fake_host.sandbox.result = (0, b"", b"")
+        await latex._run(["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile")
+        await gitops._git(["status"], cwd=repo)
+        spawns = [c for c in fake_host.sandbox.calls if c.argv[:2] != ["git", "config"]]
+        assert [c.kwargs["max_output_bytes"] for c in spawns] == [procio.MAX_CAPTURED_OUTPUT_BYTES] * 2
+
+
+# ── a host with no sandbox backend ──────────────────────────────────────────
+
+
+@pytest.fixture()
+def on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The compile's platform branch reads Windows, whatever host runs the test."""
+    monkeypatch.setattr(latex.platform_compat, "IS_WINDOWS", True)
+
+
+@pytest.mark.asyncio
+class TestNoBackendFallback:
+    """On Windows the masked compile is refused, as no backend can carry the masks;
+    it is asked for once more without them, and the host's own chokepoint decides.
+    On Linux and macOS the refusal stands: there a ``no_backend`` answer can come
+    from a momentary probe failure, and a second ask could run unmasked."""
+
+    @pytest.mark.usefixtures("on_windows")
+    async def test_a_no_backend_refusal_is_retried_once_without_the_masks(
+        self, fake_host: FakeHost, app_ctx: FakeCtx, repo: Path
+    ) -> None:
+        fake_host.sandbox.refuse_masked = HostSandboxError("no backend", kind="no_backend")
+        fake_host.sandbox.result = (0, b"typeset", b"")
+        code, output = await latex._run(
+            ["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile"
+        )
+        assert (code, output) == (0, "typeset")
+        asked = [c.kwargs["hide_data_home_secrets"] for c in fake_host.sandbox.calls]
+        assert asked == [True, False]
+        outcomes = [(r["outcome"], r["error"]) for r in app_ctx.audit.rows]
+        assert outcomes[0][0] == "denied" and "no_backend" in outcomes[0][1]
+        assert outcomes[-1] == ("ok", "")
+
+    @pytest.mark.usefixtures("on_windows")
+    async def test_a_second_refusal_is_reported_and_not_retried_again(
+        self, fake_host: FakeHost, app_ctx: FakeCtx, repo: Path
+    ) -> None:
+        """No opt-in on the host: the unmasked spawn is refused too, and that is final."""
+        fake_host.sandbox.refuse = HostSandboxError("set the opt-in", kind="no_backend")
+        with pytest.raises(_host.SandboxUnavailableError, match="set the opt-in"):
+            await latex._run(["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile")
+        assert len(fake_host.sandbox.calls) == 2
+        assert [r["outcome"] for r in app_ctx.audit.rows] == ["denied", "denied"]
+
+    @pytest.mark.usefixtures("on_windows")
+    @pytest.mark.parametrize("kind", ["transient", "host_missing", "eperm"])
+    async def test_any_other_refusal_is_never_retried(
+        self, fake_host: FakeHost, repo: Path, kind: str
+    ) -> None:
+        fake_host.sandbox.refuse_masked = HostSandboxError("refused", kind=kind)
+        with pytest.raises(_host.SandboxUnavailableError):
+            await latex._run(["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile")
+        assert len(fake_host.sandbox.calls) == 1
+
+    async def test_off_windows_a_no_backend_refusal_is_final(
+        self, fake_host: FakeHost, app_ctx: FakeCtx, repo: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The masked ask is the only ask: the compile never runs without the masks."""
+        monkeypatch.setattr(latex.platform_compat, "IS_WINDOWS", False)
+        fake_host.sandbox.refuse_masked = HostSandboxError("probe failed", kind="no_backend")
+        fake_host.sandbox.result = (0, b"typeset", b"")
+        with pytest.raises(_host.SandboxUnavailableError, match="probe failed"):
+            await latex._run(["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile")
+        assert [c.kwargs["hide_data_home_secrets"] for c in fake_host.sandbox.calls] == [True]
+        assert [r["outcome"] for r in app_ctx.audit.rows] == ["denied"]
+
+    async def test_the_compile_route_reports_the_final_refusal_as_a_sandbox_error(
+        self, fake_host: FakeHost, tmp_path: Path
+    ) -> None:
+        project = _paper(tmp_path)
+        fake_host.sandbox.refuse = HostSandboxError("no sandbox backend on this host", kind="no_backend")
+        with mock.patch.object(latex, "find_compiler", mock.AsyncMock(return_value="/usr/bin/pdflatex")):
+            result = await latex.compile_project(project, "main.tex")
+        assert not result.ok
+        assert "no sandbox backend" in result.sandbox_error
 
 
 # ── git config hooks (ported from Kiro Crew's test_git_config_hooks.py) ─────
 
 
+@pytest.mark.asyncio
 class TestConfigHookScan:
-    @pytest.mark.asyncio
     async def test_git_carries_the_scanners_disable_arguments(
         self, fake_host: FakeHost, repo: Path
     ) -> None:
         fake_host.hooks.args = ["-c", "hook.pwn.enabled=false"]
-        seen: list[list[str]] = []
-
-        class Captured(Exception):
-            pass
-
-        def capture(argv, *a, **kw):  # noqa: ANN001
-            seen.append(list(argv))
-            if "status" in argv:
-                raise Captured
-            return list(argv), dict(os.environ), None
-
-        with mock.patch.object(gitops, "sandboxed_spawn_argv", capture):
-            with pytest.raises(Captured):
-                await gitops._git(["status"], cwd=repo)
-        real_call = next(a for a in seen if "status" in a)
+        fake_host.sandbox.result = (0, b"", b"")
+        await gitops._git(["status"], cwd=repo)
+        real_call = next(c.argv for c in fake_host.sandbox.calls if "status" in c.argv)
         assert "hook.pwn.enabled=false" in real_call
         assert real_call.index("hook.pwn.enabled=false") < real_call.index("status")
 
-    @pytest.mark.asyncio
     async def test_the_scan_runs_through_the_chokepoint_in_standard_mode(
         self, fake_host: FakeHost, repo: Path
     ) -> None:
@@ -145,24 +271,37 @@ class TestConfigHookScan:
         assert fake_host.hooks.calls == [(repo, "standard")]
         assert any(call.argv[:2] == ["git", "config"] for call in fake_host.sandbox.calls)
 
-    @pytest.mark.asyncio
-    async def test_a_failed_scan_refuses_git(self, fake_host: FakeHost, repo: Path) -> None:
-        from fakehost import ConfigHookScanError
+    async def test_the_scan_and_the_real_call_get_the_same_environment(
+        self, fake_host: FakeHost, repo: Path
+    ) -> None:
+        fake_host.sandbox.result = (0, b"", b"")
+        await gitops._git(["status"], cwd=repo)
+        real_env = next(c.kwargs["env"] for c in fake_host.sandbox.calls if "status" in c.argv)
+        assert fake_host.hooks.envs == [real_env]
+        assert real_env["GIT_TERMINAL_PROMPT"] == "0"
+        assert real_env["GIT_PROXY_COMMAND"] == "true"
 
-        fake_host.hooks.refuse = ConfigHookScanError("could not list hooks")
+    async def test_a_failed_scan_refuses_git(self, fake_host: FakeHost, repo: Path) -> None:
+        fake_host.hooks.refuse = GitHookScanError("could not list hooks")
         with pytest.raises(gitops.GitError, match="could not list hooks"):
             await gitops._git(["status"], cwd=repo)
+        assert not any("status" in c.argv for c in fake_host.sandbox.calls)
 
-    @pytest.mark.asyncio
+    async def test_a_refused_scan_sandbox_refuses_git_and_is_audited(
+        self, fake_host: FakeHost, app_ctx: FakeCtx, repo: Path
+    ) -> None:
+        fake_host.sandbox.refuse = HostSandboxError("no backend", kind="no_backend")
+        with pytest.raises(gitops.GitSandboxUnavailable):
+            await gitops._git(["status"], cwd=repo)
+        assert app_ctx.audit.rows[-1]["outcome"] == "denied"
+
     async def test_a_gateway_without_the_scanner_refuses_git(
         self, fake_host: FakeHost, repo: Path
     ) -> None:
-        fake_host.remove("kiro_crew.git_config_hooks", "config_hook_disable_args_sandboxed_async")
-        spawn = mock.AsyncMock()
-        fake_host.table[("kiro_crew.sandbox", "create_subprocess_limited")] = spawn
+        fake_host.remove("git_hook_disable_args_async")
         with pytest.raises(gitops.GitError, match="git hooks"):
             await gitops._git(["status"], cwd=repo)
-        assert not spawn.called
+        assert fake_host.sandbox.calls == []
 
 
 # ── path and read gates ─────────────────────────────────────────────────────
@@ -176,7 +315,7 @@ class TestPathGates:
         project.mkdir()
         (project / "main.tex").write_text("x", encoding="utf-8")
         assert store.safe_child(project, "main.tex")
-        fake_host.remove("kiro_crew.security", "is_sensitive_path")
+        fake_host.remove("is_sensitive_path")
         with pytest.raises(store.PathRejected):
             store.safe_child(project, "main.tex")
 
@@ -187,7 +326,7 @@ class TestPathGates:
         project = tmp_path / "p"
         project.mkdir()
         store.write_project_config(project, {"main": "main.tex", "title": "Kept"})
-        fake_host.remove("kiro_crew.hooks", "safe_read_file_bytes_nolink")
+        fake_host.remove("read_bytes_nofollow")
         with pytest.raises(store.ConfigUnreadable):
             store._read_config_for_update(project)
 
@@ -195,7 +334,7 @@ class TestPathGates:
         target = tmp_path / "big"
         target.write_bytes(b"x" * 100)
         with pytest.raises(_host.FileTooLargeError):
-            _host.safe_read_file_bytes_nolink(str(target), str(tmp_path), max_bytes=10)
+            _host.read_bytes_nofollow(str(target), str(tmp_path), max_bytes=10)
 
 
 # ── Windows' extended-length prefix (ported) ────────────────────────────────
@@ -287,45 +426,27 @@ class TestTrailingNewlineContract:
         assert not offenders, f"anchor request-path validators with \\Z, not $: {offenders}"
 
 
-# ── usage metric (ported from metrics/test_feature_usage.py) ────────────────
+# ── no usage metric ─────────────────────────────────────────────────────────
 
 
-class TestUsageMetric:
-    @pytest.mark.asyncio
-    async def test_each_finished_compile_is_counted(
-        self, fake_host: FakeHost, app_ctx: FakeCtx
-    ) -> None:
-        project = store.projects_dir() / "my-paper"
-        project.mkdir(parents=True)
-        (project / "main.tex").write_text("x", encoding="utf-8")
-        request = make_mocked_request("POST", "/api/apps/papyrus/compile")
-        request.json = mock.AsyncMock(return_value={"name": "my-paper"})  # type: ignore[method-assign]
-        ok = latex.CompileResult(ok=True, log="")
-        with mock.patch.object(latex, "compile_project", mock.AsyncMock(return_value=ok)):
-            await routes._handle_compile(request)
-        assert fake_host.tasks == [("papyrus", "ok")]
+class TestNoUsageMetric:
+    """Kiro Crew retired its per-app task metric, so a compile counts nothing and no
+    backend module looks the counter up."""
 
-    def test_the_count_comes_after_the_compile(self) -> None:
+    def test_no_backend_module_names_the_retired_counter(self) -> None:
+        for path in sorted(BACKEND.glob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            assert "record_app_task" not in text and "feature_usage" not in text, path.name
+        assert not hasattr(_host, "record_task")
+
+    def test_the_compile_handler_calls_no_counter(self) -> None:
         tree = ast.parse((BACKEND / "routes.py").read_text(encoding="utf-8"))
         fn = next(
             n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_handle_compile"
         )
-
-        def lines(name: str) -> list[int]:
-            return [
-                n.lineno
-                for n in ast.walk(fn)
-                if isinstance(n, ast.Call) and getattr(n.func, "attr", None) == name
-            ]
-
-        (count,) = lines("record_task")
-        (compiled,) = lines("compile_project")
-        assert count > compiled
-
-    def test_a_gateway_without_the_counter_counts_nothing(self, fake_host: FakeHost) -> None:
-        fake_host.remove("kiro_crew.metrics.feature_usage", "record_app_task")
-        _host.record_task("ok")
-        assert fake_host.tasks == []
+        called = {getattr(n.func, "attr", None) for n in ast.walk(fn) if isinstance(n, ast.Call)}
+        assert "compile_project" in called
+        assert not any(name and "record" in name for name in called)
 
 
 # ── audit rows ──────────────────────────────────────────────────────────────
@@ -336,12 +457,7 @@ class TestAudit:
     async def test_a_spawn_is_audited_through_the_context(
         self, fake_host: FakeHost, app_ctx: FakeCtx, repo: Path
     ) -> None:
-        proc = mock.AsyncMock()
-        proc.communicate = mock.AsyncMock(return_value=(b"", b""))
-        proc.returncode = 0
-        fake_host.table[("kiro_crew.sandbox", "create_subprocess_limited")] = mock.AsyncMock(
-            return_value=proc
-        )
+        fake_host.sandbox.result = (0, b"", b"")
         await latex._run(["pdflatex", "x.tex"], cwd=repo, env={}, timeout=5, operation="compile")
         assert {"operation": "papyrus.compile", "outcome": "ok"}.items() <= app_ctx.audit.rows[-1].items()
 
@@ -379,4 +495,4 @@ class TestDataDirectory:
 
 def test_asyncio_marker_is_registered() -> None:
     """Guard against a silently skipped async test: the plugin is loaded."""
-    assert asyncio.iscoroutinefunction(TestUsageMetric.test_each_finished_compile_is_counted)
+    assert asyncio.iscoroutinefunction(TestNoBackendFallback.test_a_second_refusal_is_reported_and_not_retried_again)
