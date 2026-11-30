@@ -1002,8 +1002,9 @@ class TestGitProxyCannotExecuteACommand:
         """
         import inspect
 
-        source = inspect.getsource(gitops._git)
-        assert 'env["GIT_PROXY_COMMAND"]' in source, "the proxy is not neutralized"
+        assert gitops._git_env()["GIT_PROXY_COMMAND"] == "true", "the proxy is not neutralized"
+        assert 'GIT_PROXY_COMMAND="true"' in inspect.getsource(gitops._git_env)
+        assert "_git_env()" in inspect.getsource(gitops._git), "the git call does not use the env"
 
         # And specifically NOT as a `-c` override, which would be silently inert. Asserted
         # against the built ARGV rather than the source text: the source also EXPLAINS why
