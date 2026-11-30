@@ -1016,6 +1016,7 @@ class TestProvisionSync:
         folder.mkdir()
         (folder / ".staging.kc-dl").write_bytes(b"x" * 1000)
         monkeypatch.setattr(tectonic, "_PROGRESS_POLL_SECS", 0.01)
+        real_set_progress = tectonic._set_progress
         for start, expected in (
             (tectonic.STATE_DOWNLOADING, tectonic.STATE_VERIFYING),
             (tectonic.STATE_ERROR, tectonic.STATE_ERROR),
@@ -1023,7 +1024,6 @@ class TestProvisionSync:
             tectonic.reset_provision_state()
             tectonic._set_state(start, attempt=2)
             ticked = tectonic.threading.Event()
-            real_set_progress = tectonic._set_progress
 
             def _record(done_bytes: int, total_bytes: int, _ticked=ticked) -> None:
                 real_set_progress(done_bytes, total_bytes)
