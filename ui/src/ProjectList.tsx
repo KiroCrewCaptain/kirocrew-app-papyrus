@@ -22,6 +22,7 @@ import { projectErrorText, pruneSlots, renameErrorText, PROJECTS_QUERY_KEY, proj
 import { i18nT } from './i18n'
 import { useImeGuard } from '@kirocrew/app-sdk'
 import { guideCaution } from './hostSdk'
+import CoAuthorAgentCard from './CoAuthorAgentCard'
 
 export interface ProjectListProps {
   onOpenProject: (name: string) => void
@@ -552,6 +553,8 @@ export default function ProjectList({ onOpenProject }: ProjectListProps) {
             </table>
           )}
         </Card>
+
+        <CoAuthorAgentCard onError={setError} />
       </div>
     </>
   )

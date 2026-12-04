@@ -38,7 +38,7 @@ import {
   TREE_WIDTH_KEY, TREE_COLLAPSED_KEY, DEFAULT_TREE_WIDTH, MIN_TREE_WIDTH, MAX_TREE_WIDTH,
   COLLAPSED_TREE_WIDTH,
   PDF_WIDTH_KEY, MIN_PDF_WIDTH, maxPdfWidth, defaultPdfWidth,
-  projectQueryKey,
+  projectQueryKey, SETTINGS_QUERY_KEY,
 } from './lib'
 import { loadColumnWidth, loadColumnCollapsed } from './host/columnWidth'
 import { useColumnResize, type CollapseConfig } from './host/useColumnResize'
@@ -720,11 +720,29 @@ export default function PapyrusPage() {
   // ── Co-author ──────────────────────────────────────────────────────────────
 
   /** The context the writing assistant needs: the paper's name and main document.
-   *  The bundled `papyrus-writing` skill supplies everything else (where projects
-   *  live, how to compile, the style rules). */
-  const companionContext = useCallback(() => {
-    return companionContextLines(project ?? '', mainFile).join('\n')
+   *  On the built-in agent the bundled `papyrus-writing` skill supplies everything
+   *  else (where projects live, how to compile, the style rules); an agent the
+   *  person chose brings its own. */
+  const companionContext = useCallback((ownAgent: boolean) => {
+    return companionContextLines(project ?? '', mainFile, ownAgent).join('\n')
   }, [project, mainFile])
+
+  /** The agent the Co-author chat runs on, '' for the built-in one. Read fresh at
+   *  the click, so an install or a change made since the page loaded counts.
+   *  `effective_agent` is already '' when the chosen agent is not installed, and a
+   *  failed read is the built-in agent too, so the button always opens a chat. */
+  const coAuthorAgent = useCallback(async (): Promise<string> => {
+    try {
+      const current = await queryClient.fetchQuery({
+        queryKey: SETTINGS_QUERY_KEY,
+        queryFn: () => papyrusApi.getSettings(),
+        staleTime: 0,
+      })
+      return typeof current.effective_agent === 'string' ? current.effective_agent : ''
+    } catch {
+      return ''
+    }
+  }, [queryClient])
 
   /** Save the paper, then open a new co-author chat in Sessions.
    *
@@ -734,11 +752,19 @@ export default function PapyrusPage() {
    * widened grant), so the co-author opens in Sessions instead: a persistent-memory
    * chat whose message box holds the paper's context, ready for the request to be
    * typed after it. Leaving the page unmounts the editor, so the buffer is flushed
-   * first, and a failed flush stays here (its error is already on screen). */
+   * first, and a failed flush stays here (its error is already on screen).
+   *
+   * With no agent chosen in the settings this is the launch the app always made,
+   * on the person's default agent; a chosen, installed agent is named in it. */
   const openCoAuthor = useCallback(async () => {
     if (!(await flushBuffer())) return
-    openChat({ message: companionContext() + '\n\n', memoryMode: 'persistent' })
-  }, [flushBuffer, openChat, companionContext])
+    const agent = await coAuthorAgent()
+    openChat({
+      ...(agent ? { agent } : {}),
+      message: companionContext(Boolean(agent)) + '\n\n',
+      memoryMode: 'persistent',
+    })
+  }, [flushBuffer, openChat, companionContext, coAuthorAgent])
 
   /** Record a conflict when the open file changed on disk under an unsaved buffer.
    *

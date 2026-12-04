@@ -680,7 +680,7 @@ describe('leaving for the co-author chat flushes first', () => {
 
   it('awaits the flush before opening the chat', () => {
     const handler = PapyrusPageSource.match(
-      /const openCoAuthor = useCallback\(async \(\) => \{[\s\S]*?\n  \}, \[flushBuffer, openChat, companionContext\]\)/,
+      /const openCoAuthor = useCallback\(async \(\) => \{[\s\S]*?\n  \}, \[flushBuffer, openChat, companionContext, coAuthorAgent\]\)/,
     )
     expect(handler, 'openCoAuthor not found').not.toBeNull()
     expect(handler![0]).toContain('if (!(await flushBuffer())) return')

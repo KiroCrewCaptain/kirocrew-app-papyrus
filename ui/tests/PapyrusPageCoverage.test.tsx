@@ -45,6 +45,7 @@ vi.mock('../src/api', async (importOriginal) => ({
     deleteProject: vi.fn(),
     createProject: vi.fn(),
     cloneProject: vi.fn(),
+    getSettings: vi.fn(),
   },
 }))
 
@@ -149,6 +150,9 @@ beforeEach(() => {
   api.saveFile.mockResolvedValue({ ok: true, path: MAIN })
   api.gitStatus.mockResolvedValue({ is_git: false })
   api.compile.mockResolvedValue({ ok: true, log: '', errors: [], duration_ms: 1234 })
+  api.getSettings.mockResolvedValue({
+    coauthor_agent: 'builtin', custom_agent: '', custom_agent_installed: false, effective_agent: '',
+  })
 })
 
 afterEach(() => {
@@ -645,6 +649,64 @@ describe('Papyrus co-author launch', () => {
     await user.click(screen.getByRole('button', { name: /Co-author/ }))
     await waitFor(() => expect(stubOpenChat).toHaveBeenCalledTimes(1))
     expect(api.saveFile).not.toHaveBeenCalled()
+  })
+})
+
+/** The agent the Co-author chat runs on comes from the app's settings, read at the click. */
+describe('Papyrus co-author agent', () => {
+  const settings = (effective: string) => ({
+    coauthor_agent: effective ? 'custom' as const : 'builtin' as const,
+    custom_agent: effective || 'my-writer',
+    custom_agent_installed: Boolean(effective),
+    effective_agent: effective,
+  })
+
+  it('opens a chosen, installed agent, without naming the built-in skills', async () => {
+    api.getSettings.mockResolvedValue(settings('my-writer'))
+    const { user } = openWorkspace()
+    await workspaceReady()
+    await user.click(screen.getByRole('button', { name: /Co-author/ }))
+
+    await waitFor(() => expect(stubOpenChat).toHaveBeenCalledTimes(1))
+    const opts = stubOpenChat.mock.calls[0][0]
+    expect(opts?.agent).toBe('my-writer')
+    expect(opts?.memoryMode).toBe('persistent')
+    expect(opts?.message).toContain(`Papyrus paper "${PROJECT}"`)
+    expect(opts?.message).not.toContain('`papyrus-writing`')
+  })
+
+  it('keeps the built-in launch, with no agent, when the chosen agent is not installed', async () => {
+    api.getSettings.mockResolvedValue(settings(''))
+    const { user } = openWorkspace()
+    await workspaceReady()
+    await user.click(screen.getByRole('button', { name: /Co-author/ }))
+
+    await waitFor(() => expect(stubOpenChat).toHaveBeenCalledTimes(1))
+    const opts = stubOpenChat.mock.calls[0][0]
+    expect(opts).not.toHaveProperty('agent')
+    expect(opts?.message).toContain('`papyrus-writing`')
+  })
+
+  it('still opens the built-in chat when the settings cannot be read', async () => {
+    api.getSettings.mockRejectedValue(new Error('gateway restarting'))
+    const { user } = openWorkspace()
+    await workspaceReady()
+    await user.click(screen.getByRole('button', { name: /Co-author/ }))
+
+    await waitFor(() => expect(stubOpenChat).toHaveBeenCalledTimes(1))
+    expect(stubOpenChat.mock.calls[0][0]).not.toHaveProperty('agent')
+  })
+
+  it('reads the setting again at each click', async () => {
+    api.getSettings.mockResolvedValueOnce(settings('')).mockResolvedValueOnce(settings('my-writer'))
+    const { user } = openWorkspace()
+    await workspaceReady()
+    await user.click(screen.getByRole('button', { name: /Co-author/ }))
+    await waitFor(() => expect(stubOpenChat).toHaveBeenCalledTimes(1))
+    await user.click(screen.getByRole('button', { name: /Co-author/ }))
+    await waitFor(() => expect(stubOpenChat).toHaveBeenCalledTimes(2))
+    expect(stubOpenChat.mock.calls[0][0]).not.toHaveProperty('agent')
+    expect(stubOpenChat.mock.calls[1][0]?.agent).toBe('my-writer')
   })
 })
 

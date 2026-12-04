@@ -12,6 +12,8 @@ Routes (browser-facing, same-origin authed; paths relative to the app's base):
 
   GET    /health                    -> {"status","compiler","git","managed"}
   POST   /compiler/provision        -> 202, then poll /health
+  GET    /settings                  -> {"coauthor_agent","custom_agent","custom_agent_installed","effective_agent"}
+  PUT    /settings                  {"coauthor_agent","custom_agent"?}
   GET    /projects                  -> {"projects": [...]}
   POST   /projects                  {"name", "template"?}
   POST   /projects/clone            {"url", "name"?}
@@ -89,7 +91,7 @@ from typing import Any, Awaitable, Callable
 
 from aiohttp import web
 
-from . import _host, doc_title, gitops, latex, store, tectonic
+from . import _host, doc_title, gitops, latex, settings, store, tectonic
 from .slugs import refused_slug_char
 
 logger = logging.getLogger("kirocrew.app.papyrus")
@@ -346,6 +348,68 @@ async def _handle_health(request: web.Request) -> web.StreamResponse:
             "managed": managed,
         }
     )
+
+
+# ── app settings ────────────────────────────────────────────────────────────
+
+
+async def _handle_get_settings(request: web.Request) -> web.StreamResponse:
+    """GET /settings — which agent the Co-author button opens.
+
+    ``effective_agent`` is the one it will really open, ``""`` for the built-in
+    agent, which it also is when the chosen agent is not installed.
+    """
+    return web.json_response(await asyncio.to_thread(settings.settings_payload))
+
+
+async def _handle_put_settings(request: web.Request) -> web.StreamResponse:
+    """PUT /settings ``{"coauthor_agent", "custom_agent"?}`` — save; answers like GET.
+
+    ``custom_agent`` is optional: left out, the saved name is kept, so switching
+    back to the built-in agent does not forget it. ``custom`` needs a name.
+    """
+    body = await _json_body(request)
+    mode = body.get(settings.COAUTHOR_AGENT_KEY)
+    if not isinstance(mode, str) or mode not in settings.COAUTHOR_AGENTS:
+        return web.json_response(
+            {
+                "error": "coauthor_agent must be one of: " + ", ".join(settings.COAUTHOR_AGENTS),
+                "code": "invalid_coauthor_agent",
+            },
+            status=400,
+        )
+    name: str | None = None
+    if settings.CUSTOM_AGENT_KEY in body:
+        raw = body.get(settings.CUSTOM_AGENT_KEY)
+        name = raw.strip() if isinstance(raw, str) else None
+        if name is None or (name and not settings.valid_agent_name(name)):
+            return web.json_response(
+                {
+                    "error": "custom_agent must be an agent name: letters, digits, '.', '_' "
+                    "and '-', at most 64 characters",
+                    "code": "invalid_custom_agent",
+                },
+                status=400,
+            )
+
+    def _save() -> dict[str, Any]:
+        settings.write_settings(mode, name)
+        return settings.settings_payload()
+
+    try:
+        payload = await asyncio.to_thread(_save)
+    except ValueError:
+        # `custom` with no name given and none saved: the only refusal left.
+        return web.json_response(
+            {"error": "name the agent to use", "code": "custom_agent_required"}, status=400
+        )
+    except OSError:
+        logger.warning("papyrus: could not save settings", exc_info=True)
+        return web.json_response(
+            {"error": "the Papyrus settings file cannot be written", "code": "settings_unwritable"},
+            status=500,
+        )
+    return web.json_response(payload)
 
 
 # ── managed compiler provisioning ───────────────────────────────────────────
@@ -1084,6 +1148,8 @@ async def _handle_git_pull(request: web.Request) -> web.StreamResponse:
 ROUTES: tuple[tuple[str, str, _Handler], ...] = (
     ("GET", "/health", _handle_health),
     ("POST", "/compiler/provision", _handle_provision_compiler),
+    ("GET", "/settings", _handle_get_settings),
+    ("PUT", "/settings", _handle_put_settings),
     ("GET", "/projects", _handle_list_projects),
     ("POST", "/projects", _handle_create_project),
     ("POST", "/projects/clone", _handle_clone_project),

@@ -175,6 +175,13 @@ that and shows its name under **Compiler**.
   before Papyrus uses it. While compiling, Tectonic downloads the LaTeX
   packages a paper needs. **Clone**, **Pull** and **Commit & Push** talk to your
   git remote. Co-author chats use the same AI model as the rest of your Kiro Crew.
+- **Which agent the Co-author button opens:** the **Co-author agent** card at the
+  bottom of the paper list. **Built-in (Papyrus skills)**, the default, uses your
+  default agent with the writing skills Papyrus ships. **Another agent** uses a
+  kiro agent you installed yourself (type its name and press **Save**); it brings
+  its own prompt and skills. If no agent with that name is installed in
+  `~/.kiro/agents/`, the card says so and the button uses the built-in agent. The
+  choice is saved in `…/apps/papyrus/data/settings.json`.
 - **Who can use it:** only the person who set up this Kiro Crew. If someone
   shared their Kiro Crew with you, Papyrus refuses every request from you.
 - **Turn it off:** **Apps → Library**, open the **⋯** menu on Papyrus, choose

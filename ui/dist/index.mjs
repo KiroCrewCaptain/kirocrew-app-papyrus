@@ -1,7 +1,7 @@
 import { activeLocale, compareText, fmtDateTime, fmtNumber, useAppApi, useChatLauncher, useImeGuard, useLanguageGeneration } from "@kirocrew/app-sdk";
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowUpFromLine, ChevronDown, ChevronRight, ChevronUp, Download, FileCheck2, FileDown, FilePlus2, FileText, FileWarning, Folder, GitBranch, Image, Library, Loader2, Pencil, Play, Plus, Ruler, ScrollText, Settings2, Sparkles, TerminalSquare, Trash2, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowUpFromLine, ChevronDown, ChevronRight, ChevronUp, Download, FileCheck2, FileDown, FilePlus2, FileText, FileWarning, Folder, GitBranch, Image, Library, Loader2, Pencil, Play, Plus, Ruler, Save, ScrollText, Settings2, Sparkles, TerminalSquare, Trash2, XCircle } from "lucide-react";
 import * as ui from "@kirocrew/app-sdk/ui";
 import { Btn, Card, CardTitle, Clickable, ContentSkeleton, EmptyState, ErrorNotice, InfoTip, Input, Modal, PageHeader, SendBtn, StatCard } from "@kirocrew/app-sdk/ui";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
@@ -144,6 +144,12 @@ var papyrusApi = {
 	* the ~10-22MB transfer on this request.
 	*/
 	provisionCompiler: () => send("POST", "/compiler/provision", {}),
+	getSettings: () => get("/settings"),
+	/** Save the choice. Leave `customAgent` out to keep the saved name. */
+	setCoAuthorAgent: (mode, customAgent) => send("PUT", "/settings", {
+		coauthor_agent: mode,
+		...customAgent === void 0 ? {} : { custom_agent: customAgent }
+	}),
 	listProjects: () => get("/projects"),
 	createProject: (name) => send("POST", "/projects", { name }),
 	cloneProject: (url, name) => send("POST", "/projects/clone", {
@@ -497,6 +503,17 @@ var CATALOGS = {
 				"warning_count_other": "{{count}} warnings",
 				"word_count_one": "{{count}} word",
 				"word_count_other": "{{count}} words"
+			},
+			"settings": {
+				"coauthor_agent": "Co-author agent",
+				"coauthor_agent_tip": "The agent the Co-author button opens for your papers. Built-in uses your default agent with the Papyrus writing skills. Another agent uses an agent you installed, with its own prompt and skills.",
+				"builtin": "Built-in (Papyrus skills)",
+				"custom": "Another agent",
+				"agent_name": "Agent name",
+				"agent_name_placeholder": "Name of an installed agent",
+				"save": "Save",
+				"uses_agent": "The Co-author button opens the agent “{{name}}”.",
+				"agent_not_installed": "No agent named “{{name}}” is installed on this computer, so the Co-author button uses the built-in agent."
 			}
 		} },
 		components: {
@@ -783,6 +800,17 @@ var CATALOGS = {
 				"word_count_many": "{{count}} mots",
 				"word_count_one": "{{count}} mot",
 				"word_count_other": "{{count}} mots"
+			},
+			"settings": {
+				"coauthor_agent": "Agent coauteur",
+				"coauthor_agent_tip": "L’agent qu’ouvre le bouton Coauteur pour vos articles. Intégré utilise votre agent par défaut avec les compétences d’écriture de Papyrus. Autre agent utilise un agent que vous avez installé, avec son propre prompt et ses propres compétences.",
+				"builtin": "Intégré (compétences Papyrus)",
+				"custom": "Autre agent",
+				"agent_name": "Nom de l’agent",
+				"agent_name_placeholder": "Nom d’un agent installé",
+				"save": "Enregistrer",
+				"uses_agent": "Le bouton Coauteur ouvre l’agent « {{name}} ».",
+				"agent_not_installed": "Aucun agent nommé « {{name}} » n’est installé sur cet ordinateur, donc le bouton Coauteur utilise l’agent intégré."
 			}
 		} },
 		components: {
@@ -1806,15 +1834,17 @@ var READ_BEFORE_WRITE_INSTRUCTION = "Read a file before you change it — the au
 /**
 * The context lines handed to the writing assistant on session start.
 *
-* The agent needs the project name and the main document; the bundled
-* `papyrus-writing` skill supplies everything else (where projects live, how to
-* compile, the style rules).
+* The agent needs the project name and the main document. On the built-in agent
+* the bundled `papyrus-writing` skill supplies everything else (where projects
+* live, how to compile, the style rules). An agent the person chose
+* (`ownAgent`) brings its own prompt and skills, so it is not told which skills
+* to load.
 */
-function companionContextLines(project, mainFile) {
+function companionContextLines(project, mainFile, ownAgent = false) {
 	return [
 		`You are the writing assistant for the Papyrus paper "${project}".`,
 		`The main document is ${mainFile || "main.tex"}.`,
-		LOAD_SKILL_INSTRUCTION,
+		...ownAgent ? [] : [LOAD_SKILL_INSTRUCTION],
 		READ_BEFORE_WRITE_INSTRUCTION
 	];
 }
@@ -1909,6 +1939,8 @@ function refusedLetterParams(char) {
 var LAST_PROJECT_KEY = "kc:papyrus:project";
 /** React Query key for the paper list. */
 var PROJECTS_QUERY_KEY = ["papyrus", "projects"];
+/** The app-wide settings (`GET /settings`), shared by the paper list and the editor. */
+var SETTINGS_QUERY_KEY = ["papyrus", "settings"];
 /**
 * React Query key for ONE paper's detail.
 *
@@ -2533,6 +2565,94 @@ function ResizeHandle({ handleProps, label, onNudge, value, min, max, inset = 0,
 		})
 	});
 }
+// src/CoAuthorAgentCard.tsx
+/**
+* CoAuthorAgentCard — the paper list's setting for which agent the Co-author
+* button opens.
+*
+* "Built-in" (the default) is the person's default agent with the `papyrus-*`
+* skills this app ships. "Another agent" names a kiro agent the person installed,
+* which brings its own prompt and skills. The choice is app-wide and lives in the
+* backend (`GET`/`PUT /settings`), which also says whether that agent is
+* installed: the gateway would otherwise answer with the default agent for a
+* name it cannot find, without a word, so the card says so instead.
+*/
+var MODES = ["builtin", "custom"];
+function CoAuthorAgentCard({ onError }) {
+	const queryClient = useQueryClient();
+	const ime = useImeGuard();
+	const saved = useQuery({
+		queryKey: SETTINGS_QUERY_KEY,
+		queryFn: () => papyrusApi.getSettings()
+	}).data;
+	const [mode, setMode] = useState("builtin");
+	const [nameDraft, setNameDraft] = useState("");
+	useEffect(() => {
+		if (!saved) return;
+		setMode(saved.coauthor_agent === "custom" ? "custom" : "builtin");
+		setNameDraft(saved.custom_agent ?? "");
+	}, [saved]);
+	const saveMutation = useMutation({
+		mutationFn: (vars) => papyrusApi.setCoAuthorAgent(vars.mode, vars.name),
+		onSuccess: (next) => queryClient.setQueryData(SETTINGS_QUERY_KEY, next),
+		onError: (err) => {
+			if (saved) {
+				setMode(saved.coauthor_agent === "custom" ? "custom" : "builtin");
+				setNameDraft(saved.custom_agent ?? "");
+			}
+			onError(err.message);
+		}
+	});
+	const onModeChange = (value) => {
+		const next = value === "custom" ? "custom" : "builtin";
+		setMode(next);
+		if (next === "builtin" || saved?.custom_agent) saveMutation.mutate({ mode: next });
+	};
+	const draft = nameDraft.trim();
+	const nameUnchanged = saved?.coauthor_agent === "custom" && draft === saved.custom_agent;
+	const saveName = () => {
+		if (draft && !nameUnchanged && !saveMutation.isPending) saveMutation.mutate({
+			mode: "custom",
+			name: draft
+		});
+	};
+	const usingCustom = saved?.coauthor_agent === "custom" && mode === "custom";
+	return /* @__PURE__ */ jsxs(Card, { children: [
+		/* @__PURE__ */ jsxs(CardTitle, { children: [i18nT("apps.papyrus.settings.coauthor_agent"), /* @__PURE__ */ jsx(InfoTip, { text: i18nT("apps.papyrus.settings.coauthor_agent_tip") })] }),
+		/* @__PURE__ */ jsxs("div", {
+			className: "flex flex-wrap items-center gap-2",
+			children: [/* @__PURE__ */ jsx(Select, {
+				"aria-label": i18nT("apps.papyrus.settings.coauthor_agent"),
+				options: MODES,
+				optionLabels: [i18nT("apps.papyrus.settings.builtin"), i18nT("apps.papyrus.settings.custom")],
+				value: mode,
+				onChange: onModeChange,
+				disabled: !saved || saveMutation.isPending
+			}), mode === "custom" && /* @__PURE__ */ jsxs(Fragment, { children: [/* @__PURE__ */ jsx(Input, {
+				className: "flex-1 min-w-[12rem]",
+				"aria-label": i18nT("apps.papyrus.settings.agent_name"),
+				placeholder: i18nT("apps.papyrus.settings.agent_name_placeholder"),
+				value: nameDraft,
+				onChange: (e) => setNameDraft(e.target.value),
+				...ime.bindEnter({ onEnter: saveName })
+			}), /* @__PURE__ */ jsxs(Btn, {
+				onClick: saveName,
+				disabled: !draft || nameUnchanged || saveMutation.isPending,
+				children: [saveMutation.isPending ? /* @__PURE__ */ jsx(Loader2, { className: "lucide-inline animate-spin motion-reduce:animate-none" }) : /* @__PURE__ */ jsx(Save, { className: "lucide-inline" }), i18nT("apps.papyrus.settings.save")]
+			})] })]
+		}),
+		usingCustom && saved && (saved.custom_agent_installed ? /* @__PURE__ */ jsx("div", {
+			className: "mt-2 text-[13px] text-muted",
+			"data-testid": "papyrus-agent-status",
+			children: i18nT("apps.papyrus.settings.uses_agent", { name: saved.custom_agent })
+		}) : /* @__PURE__ */ jsxs("div", {
+			className: "mt-2 text-[13px] text-text flex items-start gap-2",
+			role: "status",
+			"data-testid": "papyrus-agent-status",
+			children: [/* @__PURE__ */ jsx(AlertTriangle, { className: "lucide-inline text-warn shrink-0 mt-0.5" }), i18nT("apps.papyrus.settings.agent_not_installed", { name: saved.custom_agent })]
+		}))
+	] });
+}
 // src/ProjectList.tsx
 /**
 * ProjectList — the Papyrus landing view: create a paper, clone one, or open one.
@@ -2912,7 +3032,8 @@ function ProjectList({ onOpenProject }) {
 							})]
 						})
 					] }, project.name)) })]
-				})] })
+				})] }),
+				/* @__PURE__ */ jsx(CoAuthorAgentCard, { onError: setError })
 			]
 		})
 	] });
@@ -3864,11 +3985,28 @@ function PapyrusPage() {
 		textPrompt
 	]);
 	/** The context the writing assistant needs: the paper's name and main document.
-	*  The bundled `papyrus-writing` skill supplies everything else (where projects
-	*  live, how to compile, the style rules). */
-	const companionContext = useCallback(() => {
-		return companionContextLines(project ?? "", mainFile).join("\n");
+	*  On the built-in agent the bundled `papyrus-writing` skill supplies everything
+	*  else (where projects live, how to compile, the style rules); an agent the
+	*  person chose brings its own. */
+	const companionContext = useCallback((ownAgent) => {
+		return companionContextLines(project ?? "", mainFile, ownAgent).join("\n");
 	}, [project, mainFile]);
+	/** The agent the Co-author chat runs on, '' for the built-in one. Read fresh at
+	*  the click, so an install or a change made since the page loaded counts.
+	*  `effective_agent` is already '' when the chosen agent is not installed, and a
+	*  failed read is the built-in agent too, so the button always opens a chat. */
+	const coAuthorAgent = useCallback(async () => {
+		try {
+			const current = await queryClient.fetchQuery({
+				queryKey: SETTINGS_QUERY_KEY,
+				queryFn: () => papyrusApi.getSettings(),
+				staleTime: 0
+			});
+			return typeof current.effective_agent === "string" ? current.effective_agent : "";
+		} catch {
+			return "";
+		}
+	}, [queryClient]);
 	/** Save the paper, then open a new co-author chat in Sessions.
 	*
 	* The built-in embedded the chat beside the PDF. An installed app can embed a
@@ -3877,17 +4015,23 @@ function PapyrusPage() {
 	* widened grant), so the co-author opens in Sessions instead: a persistent-memory
 	* chat whose message box holds the paper's context, ready for the request to be
 	* typed after it. Leaving the page unmounts the editor, so the buffer is flushed
-	* first, and a failed flush stays here (its error is already on screen). */
+	* first, and a failed flush stays here (its error is already on screen).
+	*
+	* With no agent chosen in the settings this is the launch the app always made,
+	* on the person's default agent; a chosen, installed agent is named in it. */
 	const openCoAuthor = useCallback(async () => {
 		if (!await flushBuffer()) return;
+		const agent = await coAuthorAgent();
 		openChat({
-			message: companionContext() + "\n\n",
+			...agent ? { agent } : {},
+			message: companionContext(Boolean(agent)) + "\n\n",
 			memoryMode: "persistent"
 		});
 	}, [
 		flushBuffer,
 		openChat,
-		companionContext
+		companionContext,
+		coAuthorAgent
 	]);
 	/** Record a conflict when the open file changed on disk under an unsaved buffer.
 	*

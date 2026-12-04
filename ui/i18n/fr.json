@@ -125,6 +125,17 @@
         "word_count_many": "{{count}} mots",
         "word_count_one": "{{count}} mot",
         "word_count_other": "{{count}} mots"
+      },
+      "settings": {
+        "coauthor_agent": "Agent coauteur",
+        "coauthor_agent_tip": "L’agent qu’ouvre le bouton Coauteur pour vos articles. Intégré utilise votre agent par défaut avec les compétences d’écriture de Papyrus. Autre agent utilise un agent que vous avez installé, avec son propre prompt et ses propres compétences.",
+        "builtin": "Intégré (compétences Papyrus)",
+        "custom": "Autre agent",
+        "agent_name": "Nom de l’agent",
+        "agent_name_placeholder": "Nom d’un agent installé",
+        "save": "Enregistrer",
+        "uses_agent": "Le bouton Coauteur ouvre l’agent « {{name}} ».",
+        "agent_not_installed": "Aucun agent nommé « {{name}} » n’est installé sur cet ordinateur, donc le bouton Coauteur utilise l’agent intégré."
       }
     }
   },
