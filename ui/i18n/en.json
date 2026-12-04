@@ -122,6 +122,17 @@
         "warning_count_other": "{{count}} warnings",
         "word_count_one": "{{count}} word",
         "word_count_other": "{{count}} words"
+      },
+      "settings": {
+        "coauthor_agent": "Co-author agent",
+        "coauthor_agent_tip": "The agent the Co-author button opens for your papers. Built-in uses your default agent with the Papyrus writing skills. Another agent uses an agent you installed, with its own prompt and skills.",
+        "builtin": "Built-in (Papyrus skills)",
+        "custom": "Another agent",
+        "agent_name": "Agent name",
+        "agent_name_placeholder": "Name of an installed agent",
+        "save": "Save",
+        "uses_agent": "The Co-author button opens the agent “{{name}}”.",
+        "agent_not_installed": "No agent named “{{name}}” is installed on this computer, so the Co-author button uses the built-in agent."
       }
     }
   },

@@ -153,6 +153,22 @@ export interface Health {
   managed: ManagedCompiler
 }
 
+/** Which agent the Co-author button opens: the built-in one with this app's
+ *  skills, or an agent the person installed (`custom_agent`). */
+export type CoAuthorMode = 'builtin' | 'custom'
+
+/** `GET /settings`: the saved choice, and the agent the button will really open. */
+export interface PapyrusSettings {
+  coauthor_agent: CoAuthorMode
+  /** The saved agent name, kept while the built-in agent is chosen; '' for none. */
+  custom_agent: string
+  /** Whether a global kiro agent config declares `custom_agent` as its name. */
+  custom_agent_installed: boolean
+  /** The agent the button opens: `custom_agent` only when it is chosen AND
+   *  installed, otherwise '' (the built-in agent). */
+  effective_agent: string
+}
+
 /** Thrown by every call below, carrying the server's own message when it sent one. */
 export class PapyrusApiError extends Error {
   status: number
@@ -283,6 +299,14 @@ export const papyrusApi = {
    * the ~10-22MB transfer on this request.
    */
   provisionCompiler: () => send<{ ok: boolean; state: string }>('POST', '/compiler/provision', {}),
+
+  getSettings: () => get<PapyrusSettings>('/settings'),
+  /** Save the choice. Leave `customAgent` out to keep the saved name. */
+  setCoAuthorAgent: (mode: CoAuthorMode, customAgent?: string) =>
+    send<PapyrusSettings>('PUT', '/settings', {
+      coauthor_agent: mode,
+      ...(customAgent === undefined ? {} : { custom_agent: customAgent }),
+    }),
 
   listProjects: () => get<{ projects: Project[] }>('/projects'),
   createProject: (name: string) => send<{ name: string; main_file: string }>('POST', '/projects', { name }),
