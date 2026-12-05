@@ -3744,9 +3744,11 @@ function PapyrusPage() {
 		setCompiling(true);
 		try {
 			if (!await flushBuffer()) return;
-			applyCompileResult(await papyrusApi.compile(project));
+			const result = await papyrusApi.compile(project);
+			if (projectRef.current === project) applyCompileResult(result);
 		} catch (err) {
-			setError(err instanceof Error ? err.message : String(err));
+			const message = err instanceof Error ? err.message : String(err);
+			setError(projectRef.current === project ? message : `${project}: ${message}`);
 		} finally {
 			compilingRef.current = false;
 			setCompiling(false);

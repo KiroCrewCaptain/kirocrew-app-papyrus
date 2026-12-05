@@ -576,9 +576,13 @@ export default function PapyrusPage() {
       // typeset a revision the user has already moved past — and the inline version
       // also cleared `dirty` unconditionally, discarding those keystrokes.
       if (!(await flushBuffer())) return
-      applyCompileResult(await papyrusApi.compile(project))
+      const result = await papyrusApi.compile(project)
+      // The reply belongs to the paper it was asked for; once the user has opened
+      // another one it must not paint that paper's errors or PDF onto this one.
+      if (projectRef.current === project) applyCompileResult(result)
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      const message = err instanceof Error ? err.message : String(err)
+      setError(projectRef.current === project ? message : `${project}: ${message}`)
     } finally {
       compilingRef.current = false
       setCompiling(false)
