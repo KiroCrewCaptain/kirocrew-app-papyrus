@@ -480,7 +480,7 @@ def _git_env() -> dict[str, str]:
     """The environment every git child gets, before the chokepoint scrubs it.
 
     This process's environment, which the gateway's sandboxed spawn scrubs of its
-    credential variables, plus two settings fixed here:
+    credential variables, plus three settings fixed here:
 
     * ``GIT_TERMINAL_PROMPT=0``: a push or pull must never block on an interactive
       credential prompt. The gateway has no terminal, so the child would hang until
@@ -496,10 +496,18 @@ def _git_env() -> dict[str, str]:
       documented env equivalent and takes precedence over every config scope;
       verified it blocks. ``true`` is a real no-op binary rather than an empty
       string, since an empty value is read as a path.
+    * ``LC_ALL=C``: ``commit``, ``push`` and ``pull`` read git's own English
+      messages ("nothing to commit", the auth markers, "no local changes",
+      "CONFLICT"), and git translates them into the user's language. ``C``
+      rather than a UTF-8 locale such as ``C.UTF-8``: gettext ignores
+      ``LANGUAGE``, which desktop sessions set, only under ``C`` or ``POSIX``,
+      so ``LANGUAGE=de`` with ``LC_ALL=C.UTF-8`` still printed German
+      (verified). Git does not convert file names or commit messages by locale
+      and the output is decoded here as UTF-8, so non-ASCII names read as before.
 
-    Neither name is one the chokepoint's scrub drops, so both reach the child.
+    None of these names is one the chokepoint's scrub drops, so all reach the child.
     """
-    return _host.process_env(GIT_TERMINAL_PROMPT="0", GIT_PROXY_COMMAND="true")
+    return _host.process_env(GIT_TERMINAL_PROMPT="0", GIT_PROXY_COMMAND="true", LC_ALL="C")
 
 
 def divergence_count_args(upstream: str, *, head: str = "HEAD") -> list[str]:
