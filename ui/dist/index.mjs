@@ -3515,6 +3515,7 @@ function PapyrusPage() {
 	const conflictFileRef = useRef(null);
 	const bufferRef = useRef("");
 	const compilingRef = useRef(false);
+	const inflightSaveRef = useRef(null);
 	useEffect(() => {
 		bufferFileRef.current = currentFile;
 	}, [currentFile]);
@@ -3530,6 +3531,21 @@ function PapyrusPage() {
 	useEffect(() => {
 		saveLastProject(project);
 	}, [project]);
+	useEffect(() => () => {
+		const paper = projectRef.current;
+		const file = bufferFileRef.current;
+		const content = bufferRef.current;
+		if (!dirtyRef.current || !paper || !file || conflictFileRef.current === file) return;
+		(inflightSaveRef.current ?? Promise.resolve()).catch(() => void 0).then(() => papyrusApi.saveFile(paper, file, content)).then(() => queryClient.setQueryData([
+			"papyrus",
+			"file",
+			paper,
+			file
+		], {
+			path: file,
+			content
+		})).catch(() => void 0);
+	}, [queryClient]);
 	const projectQuery = useQuery({
 		queryKey: projectQueryKey(project),
 		queryFn: () => papyrusApi.getProject(project),
@@ -3631,10 +3647,12 @@ function PapyrusPage() {
 		const written = bufferRef.current;
 		const writtenTo = bufferFileRef.current;
 		try {
-			await saveMutation.mutateAsync({
+			const saving = saveMutation.mutateAsync({
 				path: writtenTo,
 				content: written
 			});
+			inflightSaveRef.current = saving;
+			await saving;
 		} catch {
 			return false;
 		}
