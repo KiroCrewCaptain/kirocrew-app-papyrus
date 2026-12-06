@@ -227,12 +227,15 @@ export default function PapyrusPage() {
   // Leaving by a route the paper does not own (the dashboard's sidebar, a link)
   // unmounts the page, and the buffer lives only in memory: every exit the page
   // owns saves it first, so this one writes it too. A buffer in conflict is left
-  // alone, as `flushBuffer` leaves it. The written text also goes into the cache,
-  // as `saveMutation` puts it there: the host's query client outlives the page, so
-  // coming back would otherwise re-adopt the pre-save copy. The editor stays
-  // writable during a save, so a save `flushBuffer` still has in flight holds older
-  // text: this write waits for it, or that save would land last and win. Not
-  // awaited, and a failed write has no page left to show it on.
+  // alone, as `flushBuffer` leaves it. The written text is not put in the cache:
+  // the file is no longer open, so coming back reads it from disk (`fileQuery`'s
+  // gcTime), and a cached copy would hide what the co-author wrote since. A page
+  // that came back before the write landed read the file before it, so once it
+  // lands that page's copy is re-read; with no page open there is no copy, and
+  // nothing is created. The editor stays writable during a save, so a save
+  // `flushBuffer` still has in flight holds older text: this write waits for it, or
+  // that save would land last and win. Not awaited, and a failed write has no page
+  // left to show it on.
   useEffect(() => () => {
     const paper = projectRef.current
     const file = bufferFileRef.current
@@ -241,7 +244,7 @@ export default function PapyrusPage() {
     void (inflightSaveRef.current ?? Promise.resolve())
       .catch(() => undefined)
       .then(() => papyrusApi.saveFile(paper, file, content))
-      .then(() => queryClient.setQueryData(['papyrus', 'file', paper, file], { path: file, content }))
+      .then(() => queryClient.invalidateQueries({ queryKey: ['papyrus', 'file', paper, file], exact: true }))
       .catch(() => undefined)
   }, [queryClient])
 
