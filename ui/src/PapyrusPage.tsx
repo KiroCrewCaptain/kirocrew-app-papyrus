@@ -680,7 +680,23 @@ export default function PapyrusPage() {
       await invalidateFiles()
       await reloadOpenFile()
     },
-    onError: (err: Error) => { if (!isFlushAbort(err)) setError(err.message) },
+    onError: async (err: Error) => {
+      if (isFlushAbort(err)) return
+      setError(err.message)
+      // A refused pull can still have landed: when the autostash will not pop, the
+      // backend answers 409 with the stash kept, after the pulled commits and the
+      // conflicted text are already in the tree. Read both back, as the success
+      // path does, or the editor keeps the pre-pull text and the next save writes
+      // it over the pulled file. When nothing landed the re-read is a no-op.
+      //
+      // Awaited, like `onSuccess`: the mutation stays pending until `onError`
+      // settles, and pending keeps the editor read-only. Firing these and
+      // returning unlocked the editor mid-read, so a keystroke then made the
+      // reload decline the pulled text and the next save wrote over it again.
+      await invalidateGit()
+      await invalidateFiles()
+      await reloadOpenFile().catch(() => false)
+    },
   })
 
   // Takes the commit message, because this button COMMITS before it pushes:
