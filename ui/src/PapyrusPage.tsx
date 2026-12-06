@@ -215,12 +215,35 @@ export default function PapyrusPage() {
   // Re-entry guard for save-and-compile. In a ref so the Cmd+S handler passed to
   // The editor keeps a stable identity across compile cycles.
   const compilingRef = useRef(false)
+  // The last save `flushBuffer` started, so the unmount write can go after it.
+  const inflightSaveRef = useRef<Promise<unknown> | null>(null)
 
   useEffect(() => { bufferFileRef.current = currentFile }, [currentFile])
   useEffect(() => { dirtyRef.current = dirty }, [dirty])
   useEffect(() => { conflictFileRef.current = conflictFile }, [conflictFile])
   useEffect(() => { bufferRef.current = buffer }, [buffer])
   useEffect(() => { saveLastProject(project) }, [project])
+
+  // Leaving by a route the paper does not own (the dashboard's sidebar, a link)
+  // unmounts the page, and the buffer lives only in memory: every exit the page
+  // owns saves it first, so this one writes it too. A buffer in conflict is left
+  // alone, as `flushBuffer` leaves it. The written text also goes into the cache,
+  // as `saveMutation` puts it there: the host's query client outlives the page, so
+  // coming back would otherwise re-adopt the pre-save copy. The editor stays
+  // writable during a save, so a save `flushBuffer` still has in flight holds older
+  // text: this write waits for it, or that save would land last and win. Not
+  // awaited, and a failed write has no page left to show it on.
+  useEffect(() => () => {
+    const paper = projectRef.current
+    const file = bufferFileRef.current
+    const content = bufferRef.current
+    if (!dirtyRef.current || !paper || !file || conflictFileRef.current === file) return
+    void (inflightSaveRef.current ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => papyrusApi.saveFile(paper, file, content))
+      .then(() => queryClient.setQueryData(['papyrus', 'file', paper, file], { path: file, content }))
+      .catch(() => undefined)
+  }, [queryClient])
 
   // ── Project metadata ──────────────────────────────────────────────────────
 
@@ -380,7 +403,9 @@ export default function PapyrusPage() {
     const written = bufferRef.current
     const writtenTo = bufferFileRef.current
     try {
-      await saveMutation.mutateAsync({ path: writtenTo, content: written })
+      const saving = saveMutation.mutateAsync({ path: writtenTo, content: written })
+      inflightSaveRef.current = saving
+      await saving
     } catch {
       return false
     }
