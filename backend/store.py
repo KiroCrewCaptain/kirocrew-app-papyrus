@@ -998,13 +998,52 @@ def read_text_file(project: Path, relative: str) -> str:
         raise ValueError("binary file") from exc
 
 
+#: How much of an existing file :func:`_is_crlf_file` reads to decide its line endings.
+_CRLF_SNIFF_BYTES = 64 * 1024
+
+
+def _is_crlf_file(target: Path) -> bool:
+    """True when *target* is a regular file and every line break in it is CRLF.
+
+    A lone CR counts as a break of its own (``read_text_file`` reads it as one), so
+    a file holding one is mixed and answers False.
+
+    shortcut: only the first 64 KiB is read, so a file that turns mixed after that
+    counts as CRLF; read the whole file if that ever matters.
+    """
+    # One open, checked on the descriptor: a FIFO swapped in after a path check
+    # would block the read, and a symlink swapped in would be followed.
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags |= getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(target, flags)
+        with os.fdopen(fd, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return False
+            # One byte past the limit, kept only when it ends a CRLF the limit splits.
+            head = handle.read(_CRLF_SNIFF_BYTES + 1)
+    except OSError:
+        return False
+    if len(head) > _CRLF_SNIFF_BYTES and not head.endswith(b"\r\n"):
+        head = head[:_CRLF_SNIFF_BYTES]
+    crlf = head.count(b"\r\n")
+    return crlf > 0 and head.count(b"\n") == crlf and head.count(b"\r") == crlf
+
+
 def write_file(project: Path, relative: str, content: str) -> None:
     """Write a project file atomically, creating parent directories as needed.
 
     ``newline=""`` so a document that is read, edited and saved repeatedly lands
-    byte-for-byte instead of accumulating carriage returns on Windows.
+    byte-for-byte instead of accumulating carriage returns on Windows. An existing
+    file whose line breaks are all CRLF keeps CRLF (:func:`_is_crlf_file`).
     """
     target = safe_child(project, relative)
+    if _is_crlf_file(target):
+        # The page reads a CRLF file as LF, so the editor sends LF back. A file that
+        # was CRLF throughout stays so, instead of changing every line in a commit.
+        content = content.replace("\r\n", "\n").replace("\n", "\r\n")
+    # Measured after the line endings are set, so a save never lands a file that
+    # `read_text_file` then refuses as too large.
     if len(content.encode("utf-8")) > MAX_FILE_BYTES:
         raise ValueError("content too large")
     target.parent.mkdir(parents=True, exist_ok=True)
