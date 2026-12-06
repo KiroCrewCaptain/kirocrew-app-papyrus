@@ -110,8 +110,8 @@ describe('Papyrus unmounted while the buffer holds unsaved typing', () => {
   })
 
   it('shows the written text when the author comes back to the paper', async () => {
-    // The host's query client outlives the page, and a file entry is never stale on
-    // its own, so coming back reads the cache, not the disk.
+    // The host's query client outlives the page, but a file that is not open leaves
+    // its cache, so coming back reads the file from disk.
     const { unmount, client } = openWorkspace()
     await showing('main v1')
     fireEvent.change(editor(), { target: { value: 'main v1 typed before leaving' } })
@@ -120,6 +120,50 @@ describe('Papyrus unmounted while the buffer holds unsaved typing', () => {
     await waitFor(() => expect(disk[MAIN]).toBe('main v1 typed before leaving'))
 
     render(<QueryClientProvider client={client}><PapyrusPage /></QueryClientProvider>)
+    await showing('main v1 typed before leaving')
+  })
+
+  it('keeps no copy from a write that answers after the page left', async () => {
+    // A closed file is read from disk when it is opened again. A cached copy of the
+    // unmount write would hide a co-author edit made since, and the next save would
+    // write over it.
+    let release = () => {}
+    api.saveFile.mockImplementationOnce((_name: string, path: string, content: string) =>
+      new Promise(resolve => {
+        release = () => { disk[path] = content; resolve({ ok: true, path }) }
+      }))
+    const { unmount, client } = openWorkspace()
+    await showing('main v1')
+    fireEvent.change(editor(), { target: { value: 'main v1 typed before leaving' } })
+
+    unmount()
+    await waitFor(() => expect(api.saveFile).toHaveBeenCalledWith(PROJECT, MAIN, 'main v1 typed before leaving'))
+    await act(async () => { release() })
+    await waitFor(() => expect(disk[MAIN]).toBe('main v1 typed before leaving'))
+    expect(client.getQueryCache().find({ queryKey: ['papyrus', 'file', PROJECT, MAIN], exact: true }))
+      .toBeUndefined()
+    disk[MAIN] = 'main v1 typed before leaving, then the co-author'
+
+    render(<QueryClientProvider client={client}><PapyrusPage /></QueryClientProvider>)
+    await showing('main v1 typed before leaving, then the co-author')
+  })
+
+  it('shows the written text when the author comes back before the write lands', async () => {
+    let release = () => {}
+    api.saveFile.mockImplementationOnce((_name: string, path: string, content: string) =>
+      new Promise(resolve => {
+        release = () => { disk[path] = content; resolve({ ok: true, path }) }
+      }))
+    const { unmount, client } = openWorkspace()
+    await showing('main v1')
+    fireEvent.change(editor(), { target: { value: 'main v1 typed before leaving' } })
+
+    unmount()
+    await waitFor(() => expect(api.saveFile).toHaveBeenCalledWith(PROJECT, MAIN, 'main v1 typed before leaving'))
+    render(<QueryClientProvider client={client}><PapyrusPage /></QueryClientProvider>)
+    await act(async () => {})
+    await act(async () => { release() })
+
     await showing('main v1 typed before leaving')
   })
 
@@ -170,9 +214,11 @@ describe('Papyrus unmounted while the buffer holds unsaved typing', () => {
     unmount()
 
     await waitFor(() => expect(api.saveFile).toHaveBeenCalledWith(PROJECT, MAIN, 'main v1 typed'))
-    // The cache keeps what is on disk: a failed write must not pose as saved.
+    // Opened again, the paper shows what is on disk: a failed write must not pose as saved.
     await act(async () => {})
-    expect(client.getQueryData(['papyrus', 'file', PROJECT, MAIN])).toEqual({ path: MAIN, content: 'main v1' })
+    expect(disk[MAIN]).toBe('main v1')
+    render(<QueryClientProvider client={client}><PapyrusPage /></QueryClientProvider>)
+    await showing('main v1')
   })
 
   it('writes after a save still in flight, so the newer text wins', async () => {
@@ -194,8 +240,8 @@ describe('Papyrus unmounted while the buffer holds unsaved typing', () => {
 
     await waitFor(() => expect(disk[MAIN]).toBe('main v3 typed during the save'))
     expect(api.saveFile).toHaveBeenLastCalledWith(PROJECT, MAIN, 'main v3 typed during the save')
-    expect(client.getQueryData(['papyrus', 'file', PROJECT, MAIN]))
-      .toEqual({ path: MAIN, content: 'main v3 typed during the save' })
+    render(<QueryClientProvider client={client}><PapyrusPage /></QueryClientProvider>)
+    await showing('main v3 typed during the save')
   })
 
   it('does not write over a co-author edit it has flagged as a conflict', async () => {

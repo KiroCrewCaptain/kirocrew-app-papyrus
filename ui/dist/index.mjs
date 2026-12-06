@@ -3536,14 +3536,14 @@ function PapyrusPage() {
 		const file = bufferFileRef.current;
 		const content = bufferRef.current;
 		if (!dirtyRef.current || !paper || !file || conflictFileRef.current === file) return;
-		(inflightSaveRef.current ?? Promise.resolve()).catch(() => void 0).then(() => papyrusApi.saveFile(paper, file, content)).then(() => queryClient.setQueryData([
-			"papyrus",
-			"file",
-			paper,
-			file
-		], {
-			path: file,
-			content
+		(inflightSaveRef.current ?? Promise.resolve()).catch(() => void 0).then(() => papyrusApi.saveFile(paper, file, content)).then(() => queryClient.invalidateQueries({
+			queryKey: [
+				"papyrus",
+				"file",
+				paper,
+				file
+			],
+			exact: true
 		})).catch(() => void 0);
 	}, [queryClient]);
 	const projectQuery = useQuery({
