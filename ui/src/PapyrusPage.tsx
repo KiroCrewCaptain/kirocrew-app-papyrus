@@ -275,6 +275,12 @@ export default function PapyrusPage() {
     // A document is only re-read when the app asks (open, agent edit, pull), never
     // on a window refocus — a background refetch would discard unsaved typing.
     staleTime: Infinity,
+    // A file that is not open is not kept: the tab-return refresh and the one after
+    // a pull (`reloadOpenFile` below) re-read only the OPEN file, so a cached copy
+    // of any other file would show its old text when it is opened again, and the
+    // next save would write that text over the version the co-author or the pull
+    // left on disk.
+    gcTime: 0,
     refetchOnWindowFocus: false,
     retry: false,
   })
@@ -324,8 +330,22 @@ export default function PapyrusPage() {
     // and is never invalidated here), so reopening the file re-adopts the old
     // text via the effect above — and the next save then writes that stale
     // buffer over the real file, silently destroying the edit in between.
-    onSuccess: (_data, vars) => {
-      queryClient.setQueryData(['papyrus', 'file', project, vars.path], {
+    //
+    // Only into the entry the save was sent from, and only while it is still
+    // cached. A save that answers after its file was closed (or the page left)
+    // would otherwise rebuild the entry with the client's default gcTime, or write
+    // into the entry a reopen has since read from disk, and the file would show
+    // this text instead of what the co-author wrote since.
+    onMutate: (vars) => ({
+      entry: queryClient.getQueryCache().find({
+        queryKey: ['papyrus', 'file', project, vars.path],
+        exact: true,
+      }),
+    }),
+    onSuccess: (_data, vars, sent) => {
+      const entry = sent?.entry
+      if (!entry || queryClient.getQueryCache().get(entry.queryHash) !== entry) return
+      queryClient.setQueryData(entry.queryKey, {
         path: vars.path,
         content: vars.content,
       })
@@ -459,6 +479,10 @@ export default function PapyrusPage() {
       // the merged file would be discarded and the next save would write the
       // pre-pull text back over upstream's side.
       staleTime: 0,
+      // Restated from `fileQuery`, not a default: a fetch without it gives the
+      // entry the client's default gcTime, which then outlives the file being
+      // closed and serves this read's text when the file is opened again.
+      gcTime: 0,
     })
     // `fetchQuery` is an await, so the editor stays live across it. Adopt the
     // fetched text ONLY if nothing changed underneath: a keystroke during the

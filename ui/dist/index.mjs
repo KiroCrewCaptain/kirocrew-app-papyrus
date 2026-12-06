@@ -3562,6 +3562,7 @@ function PapyrusPage() {
 		queryFn: () => papyrusApi.readFile(project, currentFile),
 		enabled: !!project && !!currentFile,
 		staleTime: Infinity,
+		gcTime: 0,
 		refetchOnWindowFocus: false,
 		retry: false
 	});
@@ -3578,13 +3579,19 @@ function PapyrusPage() {
 	}, [mainFile, currentFile]);
 	const saveMutation = useMutation({
 		mutationFn: (payload) => papyrusApi.saveFile(project, payload.path, payload.content),
-		onSuccess: (_data, vars) => {
-			queryClient.setQueryData([
+		onMutate: (vars) => ({ entry: queryClient.getQueryCache().find({
+			queryKey: [
 				"papyrus",
 				"file",
 				project,
 				vars.path
-			], {
+			],
+			exact: true
+		}) }),
+		onSuccess: (_data, vars, sent) => {
+			const entry = sent?.entry;
+			if (!entry || queryClient.getQueryCache().get(entry.queryHash) !== entry) return;
+			queryClient.setQueryData(entry.queryKey, {
 				path: vars.path,
 				content: vars.content
 			});
@@ -3676,7 +3683,8 @@ function PapyrusPage() {
 				currentFile
 			],
 			queryFn: () => papyrusApi.readFile(project, currentFile),
-			staleTime: 0
+			staleTime: 0,
+			gcTime: 0
 		});
 		if (bufferFileRef.current !== readFrom || dirtyRef.current) {
 			if (!flushWhenDirty && dirtyRef.current && bufferFileRef.current === readFrom) {
