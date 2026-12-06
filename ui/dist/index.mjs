@@ -3830,8 +3830,12 @@ function PapyrusPage() {
 			await invalidateFiles();
 			await reloadOpenFile();
 		},
-		onError: (err) => {
-			if (!isFlushAbort(err)) setError(err.message);
+		onError: async (err) => {
+			if (isFlushAbort(err)) return;
+			setError(err.message);
+			await invalidateGit();
+			await invalidateFiles();
+			await reloadOpenFile().catch(() => false);
 		}
 	});
 	const pushMutation = useMutation({
