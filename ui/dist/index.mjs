@@ -2605,21 +2605,19 @@ function ProjectList({ onOpenProject }) {
 	});
 	const createMutation = useMutation({
 		mutationFn: (name) => papyrusApi.createProject(name),
-		onSuccess: async (result) => {
+		onSuccess: async () => {
 			setNewName("");
 			setError("");
 			await invalidate();
-			onOpenProject(result.name);
 		},
 		onError: (err) => setError(projectErrorText(err))
 	});
 	const cloneMutation = useMutation({
 		mutationFn: (url) => papyrusApi.cloneProject(url),
-		onSuccess: async (result) => {
+		onSuccess: async () => {
 			setCloneUrl("");
 			setError("");
 			await invalidate();
-			onOpenProject(result.name);
 		},
 		onError: (err) => setError(projectErrorText(err))
 	});
@@ -2712,11 +2710,11 @@ function ProjectList({ onOpenProject }) {
 	};
 	const submitCreate = () => {
 		const name = newName.trim();
-		if (name && !renameOpen) createMutation.mutate(name);
+		if (name && !renameOpen && !createMutation.isPending) createMutation.mutate(name, { onSuccess: (result) => onOpenProject(result.name) });
 	};
 	const submitClone = () => {
 		const url = cloneUrl.trim();
-		if (url && !renameOpen) cloneMutation.mutate(url);
+		if (url && !renameOpen && !cloneMutation.isPending) cloneMutation.mutate(url, { onSuccess: (result) => onOpenProject(result.name) });
 	};
 	return /* @__PURE__ */ jsxs(Fragment, { children: [
 		confirmDialog,

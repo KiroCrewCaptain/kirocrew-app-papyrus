@@ -7,7 +7,7 @@
  * API is mocked at the network boundary; the page, its mutations and its banner are real.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ProjectList from '../src/ProjectList'
 import { renderWithProviders } from './helpers'
@@ -62,6 +62,18 @@ describe('ProjectList create', () => {
     expect(onOpen).not.toHaveBeenCalled()
     expect(field).toHaveValue('thesis')
   })
+
+  it('opens the paper when Enter is pressed again while the create runs', async () => {
+    let settle!: (v: unknown) => void
+    mocked.createProject
+      .mockReturnValueOnce(new Promise(resolve => { settle = resolve }) as never)
+      .mockRejectedValueOnce(new Error('paper already exists'))
+    const onOpen = mount([])
+    await userEvent.type(await screen.findByLabelText('New paper name'), 'thesis{Enter}{Enter}')
+    await act(async () => { settle({ name: 'thesis', main_file: 'main.tex' }) })
+    await waitFor(() => expect(onOpen).toHaveBeenCalledWith('thesis'))
+    expect(mocked.createProject).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('ProjectList clone', () => {
@@ -81,6 +93,7 @@ describe('ProjectList clone', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Clone' }))
     expect(await screen.findByText('repository not found')).toBeTruthy()
     expect(onOpen).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Repository URL')).toHaveValue('https://git.example/none.git')
   })
 })
 
