@@ -2623,7 +2623,20 @@ function ProjectList({ onOpenProject }) {
 	});
 	const deleteMutation = useMutation({
 		mutationFn: (name) => papyrusApi.deleteProject(name),
-		onSuccess: () => invalidate(),
+		onSuccess: (_result, name) => {
+			queryClient.removeQueries({ queryKey: projectQueryKey(name) });
+			queryClient.removeQueries({ queryKey: [
+				"papyrus",
+				"file",
+				name
+			] });
+			queryClient.removeQueries({ queryKey: [
+				"papyrus",
+				"git",
+				name
+			] });
+			return invalidate();
+		},
 		onError: (err) => setError(err.message)
 	});
 	const renameMutation = useMutation({

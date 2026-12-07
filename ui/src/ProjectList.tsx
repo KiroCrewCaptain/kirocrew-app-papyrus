@@ -152,7 +152,14 @@ export default function ProjectList({ onOpenProject }: ProjectListProps) {
 
   const deleteMutation = useMutation({
     mutationFn: (name: string) => papyrusApi.deleteProject(name),
-    onSuccess: () => invalidate(),
+    onSuccess: (_result, name) => {
+      // The deleted paper's own reads go with it, or a paper created again under
+      // the name opens on the old one's metadata, files and git state.
+      queryClient.removeQueries({ queryKey: projectQueryKey(name) })
+      queryClient.removeQueries({ queryKey: ['papyrus', 'file', name] })
+      queryClient.removeQueries({ queryKey: ['papyrus', 'git', name] })
+      return invalidate()
+    },
     onError: (err: Error) => setError(err.message),
   })
 
