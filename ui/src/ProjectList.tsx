@@ -132,22 +132,20 @@ export default function ProjectList({ onOpenProject }: ProjectListProps) {
 
   const createMutation = useMutation({
     mutationFn: (name: string) => papyrusApi.createProject(name),
-    onSuccess: async (result) => {
+    onSuccess: async () => {
       setNewName('')
       setError('')
       await invalidate()
-      onOpenProject(result.name)
     },
     onError: (err: Error) => setError(projectErrorText(err)),
   })
 
   const cloneMutation = useMutation({
     mutationFn: (url: string) => papyrusApi.cloneProject(url),
-    onSuccess: async (result) => {
+    onSuccess: async () => {
       setCloneUrl('')
       setError('')
       await invalidate()
-      onOpenProject(result.name)
     },
     onError: (err: Error) => setError(projectErrorText(err)),
   })
@@ -262,13 +260,20 @@ export default function ProjectList({ onOpenProject }: ProjectListProps) {
 
   // Create and Clone open the new paper on success, which unmounts this list
   // exactly like opening a row does — so they wait for an open rename too.
+  // Opened from the call's own callback: it does not run once this list is gone, so a
+  // paper opened meanwhile is not replaced by the one that finished. Only the latest
+  // call keeps its callback, so Enter is ignored while one runs, as the button is.
   const submitCreate = () => {
     const name = newName.trim()
-    if (name && !renameOpen) createMutation.mutate(name)
+    if (name && !renameOpen && !createMutation.isPending) {
+      createMutation.mutate(name, { onSuccess: (result) => onOpenProject(result.name) })
+    }
   }
   const submitClone = () => {
     const url = cloneUrl.trim()
-    if (url && !renameOpen) cloneMutation.mutate(url)
+    if (url && !renameOpen && !cloneMutation.isPending) {
+      cloneMutation.mutate(url, { onSuccess: (result) => onOpenProject(result.name) })
+    }
   }
 
   return (
