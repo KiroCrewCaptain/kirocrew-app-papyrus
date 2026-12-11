@@ -27,15 +27,17 @@ const READ_BEFORE_WRITE_INSTRUCTION =
 /**
  * The context lines handed to the writing assistant on session start.
  *
- * The agent needs the project name and the main document; the bundled
- * `papyrus-writing` skill supplies everything else (where projects live, how to
- * compile, the style rules).
+ * The agent needs the project name and the main document. On the built-in agent
+ * the bundled `papyrus-writing` skill supplies everything else (where projects
+ * live, how to compile, the style rules). An agent the person chose
+ * (`ownAgent`) brings its own prompt and skills, so it is not told which skills
+ * to load.
  */
-export function companionContextLines(project: string, mainFile: string): string[] {
+export function companionContextLines(project: string, mainFile: string, ownAgent = false): string[] {
   return [
     `You are the writing assistant for the Papyrus paper "${project}".`,
     `The main document is ${mainFile || DEFAULT_MAIN_FILE}.`,
-    LOAD_SKILL_INSTRUCTION,
+    ...(ownAgent ? [] : [LOAD_SKILL_INSTRUCTION]),
     READ_BEFORE_WRITE_INSTRUCTION,
   ]
 }

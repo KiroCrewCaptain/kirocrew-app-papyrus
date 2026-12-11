@@ -125,6 +125,15 @@
         "word_count_many": "{{count}} mots",
         "word_count_one": "{{count}} mot",
         "word_count_other": "{{count}} mots"
+      },
+      "settings": {
+        "papyrus_agent": "Agent Papyrus",
+        "papyrus_agent_tip": "L’agent qui s’ouvre à côté de votre article. Intégré utilise votre agent par défaut avec les compétences d’écriture de Papyrus. Les autres choix sont les agents installés sur cet ordinateur, chacun avec son propre prompt et ses propres compétences.",
+        "builtin": "Intégré (compétences Papyrus)",
+        "agent_missing_option": "{{name}} (non installé)",
+        "no_agents": "Aucun autre agent n’est installé sur cet ordinateur. Les agents ajoutés à ~/.kiro/agents/ apparaissent dans cette liste.",
+        "uses_agent": "L’agent « {{name}} » s’ouvre à côté de votre article.",
+        "agent_not_installed": "Aucun agent nommé « {{name}} » n’est installé sur cet ordinateur, donc l’agent intégré s’ouvre à côté de votre article."
       }
     }
   },
