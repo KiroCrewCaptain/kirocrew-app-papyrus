@@ -12,6 +12,9 @@ export const LAST_PROJECT_KEY = 'kc:papyrus:project'
 /** React Query key for the paper list. */
 export const PROJECTS_QUERY_KEY = ['papyrus', 'projects']
 
+/** The app-wide settings (`GET /settings`), shared by the paper list and the editor. */
+export const SETTINGS_QUERY_KEY = ['papyrus', 'settings']
+
 /**
  * React Query key for ONE paper's detail.
  *

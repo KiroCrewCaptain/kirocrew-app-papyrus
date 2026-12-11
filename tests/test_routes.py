@@ -130,7 +130,7 @@ def _registered_routes() -> list[tuple[str, str, Any]]:
         (r.method, f"{routes.API_BASE}{r.path}", functools.partial(_dispatch, r.handler, ctx))
         for r in routes.register_routes(ctx)
     ]
-    assert len(found) == 21, found
+    assert len(found) == 23, found
     return found
 
 
@@ -173,7 +173,7 @@ class TestOwnerGate:
             guarded = routes._owner_only(_record)
             response = await guarded(_gated_request(method, path, user=_OWNER), _host.bound())
             assert response.status == 200, f"owner refused on {method} {path} ({handler.__name__})"
-        assert len(reached) == 21
+        assert len(reached) == 23
 
     async def test_registered_push_and_commit_never_reach_git_for_a_non_owner(
         self, enabled: None, data_root: Path, monkeypatch: pytest.MonkeyPatch
@@ -233,14 +233,16 @@ class TestRouteRegistration:
     """``register_routes(ctx)`` is the ``backend.hooks.routes`` contract."""
 
     def test_the_route_table_is_the_builtins(self) -> None:
-        """The same 20 method/path pairs the built-in registered, relative to the
-        app's base, so every URL the dashboard page calls is unchanged, plus
+        """The 20 method/path pairs the built-in registered, relative to the app's
+        base, so every URL the dashboard page calls is unchanged, plus
         ``POST /agent-chat``, which opens the agent panel's chat (the built-in's
-        page opened it through the dashboard's own client)."""
+        page opened it through the dashboard's own client), and the two settings
+        routes."""
         records = routes.register_routes(_host.bound())
         assert sorted((r.method, r.path) for r in records) == sorted(
             [
                 ("GET", "/health"), ("POST", "/compiler/provision"),
+                ("GET", "/settings"), ("PUT", "/settings"),
                 ("GET", "/projects"), ("POST", "/projects"), ("POST", "/projects/clone"),
                 ("GET", "/project"), ("DELETE", "/project"),
                 ("GET", "/files"), ("GET", "/file"), ("PUT", "/file"), ("POST", "/file"),
