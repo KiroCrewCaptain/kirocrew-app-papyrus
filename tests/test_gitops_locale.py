@@ -142,7 +142,7 @@ async def test_a_rebase_conflict_is_aborted_and_reported(
 
 
 @pytest.mark.asyncio
-async def test_non_ascii_file_names_come_through_as_before(
+async def test_non_ascii_file_names_come_through_unquoted(
     tmp_path: Path, german_desktop: None
 ) -> None:
     _origin, paper = _paper_with_origin(tmp_path)
@@ -150,5 +150,4 @@ async def test_non_ascii_file_names_come_through_as_before(
     (paper / "ñandú.tex").write_text("x\n", encoding="utf-8")
     for quote_path in ("true", "false"):
         _raw_git(paper, "config", "core.quotePath", quote_path)
-        unpinned = _raw_git(paper, "status", "--porcelain").stdout.splitlines()
-        assert (await gitops.status(paper)).changes == unpinned
+        assert (await gitops.status(paper)).changes == ["?? Über.tex", "?? ñandú.tex"]
