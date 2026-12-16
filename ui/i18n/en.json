@@ -2,6 +2,7 @@
   "apps": {
     "papyrus": {
       "coAuthor": {
+        "agent_panel": "Papyrus agent",
         "close_co_author_panel": "Close co-author panel",
         "close_panel": "Close the panel — the session stays open",
         "co_author": "Co-author",

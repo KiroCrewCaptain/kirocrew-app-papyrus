@@ -8,6 +8,7 @@
  * supported host has are named-imported where they are used.
  */
 
+import * as sdk from '@kirocrew/app-sdk'
 import * as ui from '@kirocrew/app-sdk/ui'
 import NativeSelect from './host/NativeSelect'
 
@@ -20,3 +21,9 @@ export const guideCaution = caution
 
 /** The host's inline dropdown, or a native `<select>` on a host without one. */
 export const Select = ('Select' in ui ? ui.Select : undefined) ?? NativeSelect
+
+export type { ChatEmbedRead, ChatPanelStatus } from '@kirocrew/app-sdk'
+
+/** The host's embedded chat, or `undefined` on a host without it (the agent
+ *  then opens in Sessions instead). */
+export const ChatEmbed = 'ChatEmbed' in sdk ? sdk.ChatEmbed : undefined
