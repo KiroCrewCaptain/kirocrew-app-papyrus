@@ -163,6 +163,21 @@ describe('the string catalogs', () => {
     expect(missing).toEqual([])
   })
 
+  it('gives every locale the strings English has, plural forms aside', () => {
+    // A key only English has renders in English on every other locale (the
+    // agent panel's label once did). Plural forms differ by language, so a
+    // plural key is compared by its base.
+    const bases = (catalog: object) => new Set(
+      keysOf(catalog).map(key => key.replace(/_(zero|one|two|few|many|other)$/, '')),
+    )
+    const english = bases(CATALOGS.en)
+    for (const [locale, catalog] of Object.entries(CATALOGS)) {
+      const have = bases(catalog)
+      const missing = [...english].filter(key => !have.has(key))
+      expect({ locale, missing }).toEqual({ locale, missing: [] })
+    }
+  })
+
   it("borrows no other app's strings", () => {
     // Another app's catalog leaves the dashboard with that app, so a key under its
     // `apps.<name>` subtree would render as the bare key on a host without it.

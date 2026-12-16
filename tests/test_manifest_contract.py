@@ -175,9 +175,21 @@ class TestTheManifest(unittest.TestCase):
 
     def test_what_adoption_compares_is_the_builtins(self) -> None:
         manifest, builtin = _manifest(), _builtin()
-        for key in ("name", "permissions", "dependencies", "defaultEnabled"):
+        for key in ("name", "dependencies", "defaultEnabled"):
             with self.subTest(field=key):
                 self.assertEqual(manifest[key], builtin[key])
+        # The grants added since the port, for the agent panel beside the PDF: the
+        # app's own chat per paper (`chatSlots`) and the chat routes `ChatEmbed`
+        # reads and sends through (`=/api/chat` and `/api/chat/slots`). Kiro Crew
+        # adopts at its pinned commit, which predates them; an installed copy gets
+        # them through an update.
+        permissions = dict(manifest["permissions"])
+        self.assertIs(permissions.pop("chatSlots"), True)
+        api = list(permissions.pop("api"))
+        self.assertEqual(api, [*builtin["permissions"]["api"], "=/api/chat", "/api/chat/slots"])
+        expected = dict(builtin["permissions"])
+        del expected["api"]
+        self.assertEqual(permissions, expected)
         self.assertEqual(manifest["platform"], builtin["platform"])
 
     def test_the_version_never_falls_below_the_builtins(self) -> None:

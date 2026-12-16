@@ -2,6 +2,7 @@
   "apps": {
     "papyrus": {
       "coAuthor": {
+        "agent_panel": "Papyrus এজেন্ট",
         "close_co_author_panel": "সহ-লেখক প্যানেল বন্ধ করুন",
         "close_panel": "প্যানেল বন্ধ করুন — সেশন খোলা থাকবে",
         "co_author": "সহ-লেখক",

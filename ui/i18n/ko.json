@@ -2,6 +2,7 @@
   "apps": {
     "papyrus": {
       "coAuthor": {
+        "agent_panel": "Papyrus 에이전트",
         "close_co_author_panel": "공동 저자 패널 닫기",
         "close_panel": "패널 닫기 — 세션은 계속 열려 있습니다",
         "co_author": "공동 저자",

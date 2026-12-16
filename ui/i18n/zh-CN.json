@@ -2,6 +2,7 @@
   "apps": {
     "papyrus": {
       "coAuthor": {
+        "agent_panel": "Papyrus 代理",
         "close_co_author_panel": "关闭合著者面板",
         "close_panel": "关闭面板——会话仍保持打开",
         "co_author": "合著者",

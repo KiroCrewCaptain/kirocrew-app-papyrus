@@ -1081,6 +1081,47 @@ async def _handle_git_pull(request: web.Request) -> web.StreamResponse:
 
 #: Every route, as ``(method, relative path, handler)``. One table so the
 #: registration and the tests that pin it cannot drift apart.
+async def _handle_agent_chat(request: web.Request) -> web.StreamResponse:
+    """Open, or reopen, the paper's own agent chat and answer its slot key.
+
+    One chat per paper, owned by this app (``permissions.chatSlots``) and keyed
+    ``papyrus-<paper>``, so the panel beside the PDF comes back to the same
+    conversation on every visit. Like the built-in's session it is persistent,
+    titled ``Papyrus: <paper>`` and runs the person's default agent. ``created``
+    says the chat is new; ``empty`` says it holds no message the person sent,
+    so the page hands it the paper's context. That context waits in the
+    gateway's memory for the first message, so a restart or its hour's expiry
+    drops it: an empty chat is handed it again on every open until the first
+    message carries it. The chat's rows are read as roles only
+    (``chat_slots.status``), never their text.
+    """
+    body = await _json_body(request)
+    name = _str_field(body, "name")
+    await asyncio.to_thread(_project, name)
+    ctx = _host.bound()
+    slots = getattr(ctx, "chat_slots", None)
+    if slots is None:
+        return web.json_response(
+            {"error": "this Kiro Crew cannot open an app chat", "code": "agent_chat_unavailable"},
+            status=409,
+        )
+    state = request.app["state"]
+    key = f"{ctx.name}-{name}"
+    try:
+        if slots.get(state, key) is None:
+            await slots.restore(state, key, adopt_closed=True)
+        slot, created = await slots.open(state, key)
+    except PermissionError:
+        return web.json_response(
+            {"error": "the chat for this paper is not Papyrus's", "code": "agent_chat_refused"},
+            status=403,
+        )
+    slots.set_title(state, slot, f"Papyrus: {name}", only_untitled=True)
+    status = slots.status(state, slot.key) or {}
+    empty = bool(created) or "user" not in (status.get("roles") or [])
+    return web.json_response({"key": slot.key, "created": bool(created), "empty": empty})
+
+
 ROUTES: tuple[tuple[str, str, _Handler], ...] = (
     ("GET", "/health", _handle_health),
     ("POST", "/compiler/provision", _handle_provision_compiler),
@@ -1102,6 +1143,7 @@ ROUTES: tuple[tuple[str, str, _Handler], ...] = (
     ("POST", "/git/commit", _handle_git_commit),
     ("POST", "/git/push", _handle_git_push),
     ("POST", "/git/pull", _handle_git_pull),
+    ("POST", "/agent-chat", _handle_agent_chat),
 )
 
 
