@@ -122,6 +122,15 @@
         "warning_count_other": "{{count}} warnings",
         "word_count_one": "{{count}} word",
         "word_count_other": "{{count}} words"
+      },
+      "settings": {
+        "papyrus_agent": "Papyrus agent",
+        "papyrus_agent_tip": "The agent that opens beside your paper. Built-in uses your default agent with the Papyrus writing skills. The other choices are the agents installed on this computer, each with its own prompt and skills.",
+        "builtin": "Built-in (Papyrus skills)",
+        "agent_missing_option": "{{name}} (not installed)",
+        "no_agents": "No other agent is installed on this computer. Agents added to ~/.kiro/agents/ appear in this list.",
+        "uses_agent": "The agent “{{name}}” opens beside your paper.",
+        "agent_not_installed": "No agent named “{{name}}” is installed on this computer, so the built-in agent opens beside your paper."
       }
     }
   },
