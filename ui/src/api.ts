@@ -317,4 +317,28 @@ export const papyrusApi = {
   gitPush: (name: string) => send<{ ok: boolean; output: string }>('POST', '/git/push', { name }),
   gitPull: (name: string) =>
     send<{ ok: boolean; output: string; stashed: boolean }>('POST', '/git/pull', { name }),
+
+  /** Open, or reopen, the paper's own agent chat; `created` is true for a new
+   *  one, `empty` while it holds no message the person sent. */
+  agentChat: (name: string) =>
+    send<{ key: string; created: boolean; empty: boolean }>('POST', '/agent-chat', { name }),
+
+  /**
+   * Hand the agent chat the paper's context silently, as the built-in did: the
+   * gateway's `POST /api/chat/slots/{slot}/context`, which `permissions.api`
+   * reaches through `/api/chat/slots` and only on a chat this app owns.
+   */
+  agentContext: async (key: string, content: string): Promise<void> => {
+    try {
+      await transport.raw(`/api/chat/slots/${encodeURIComponent(key)}/context`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, source: 'papyrus', ephemeral: true, maxAge: 3600 }),
+      })
+    } catch (err) {
+      const failure = scopedFailure(err)
+      if (failure) throw toError(failure)
+      throw err
+    }
+  },
 }

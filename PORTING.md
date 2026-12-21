@@ -132,7 +132,22 @@ What the move changes for a user:
 
 ## Remaining gaps
 
-1. **Embedded co-author chat.** The built-in mounted the dashboard's whole
+1. **Embedded co-author chat.** *Closed in 0.2.4: the agent panel is back beside the
+   PDF.* The manifest declares `permissions.chatSlots` and, in `permissions.api`,
+   `=/api/chat` and `/api/chat/slots`. The backend opens one chat per paper that
+   the app owns (`POST /agent-chat`, `ctx.chat_slots`, key `papyrus-<paper>`,
+   titled `Papyrus: <paper>`); a chat with no message yet gets the paper's
+   context silently (`POST /api/chat/slots/{slot}/context`, ephemeral, an hour),
+   as the built-in's new chat did, on every open until its first message, so a
+   restart or the hour's expiry does not lose it; the page shows it with the
+   SDK's `ChatEmbed`, closed by default, at the built-in's width keys and
+   bounds (`kc:papyrus:chat-width`, 420, 280-720) and open flag
+   (`kc:papyrus:chat-open`), and recompiles when a turn ends. A host
+   without `ChatEmbed` still gets the Sessions launch described below. On an
+   update, the two added `permissions.api` entries wait for the owner's approval
+   on the app's page (`apps/update_consent.py`), and an automatic update refuses
+   the widening. The rest of this entry is the state before 0.2.4.
+   The built-in mounted the dashboard's whole
    `ChatPage` beside the PDF (`website/src/apps/papyrus/CoAuthorPanel.tsx:23-29`,
    `:233`), created the paper's persistent session through the private API
    client and injected the paper's context silently

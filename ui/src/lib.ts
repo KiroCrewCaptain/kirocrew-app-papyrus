@@ -82,6 +82,35 @@ export const defaultPdfWidth = (viewportWidth: number): number => (
   Math.min(maxPdfWidth(viewportWidth), DEFAULT_PDF_WIDTH)
 )
 
+/** Agent panel column, beside the PDF. The keys, default and bounds are the
+ *  built-in's, so a layout saved before the move comes back unchanged. */
+export const CHAT_WIDTH_KEY = 'kc:papyrus:chat-width'
+export const DEFAULT_CHAT_WIDTH = 420
+export const MIN_CHAT_WIDTH = 280
+export const MAX_CHAT_WIDTH = 720
+
+/** The narrowest the editor may be squeezed to before the agent panel gives
+ *  ground: the editor owns no grip and takes what the other columns leave. */
+export const MIN_EDITOR_WIDTH = 280
+
+/** The agent panel's ceiling: its own maximum, or the room left beside the
+ *  editor's floor, whichever is smaller. Applied where the width is used, not
+ *  on load, so the panel comes back at its full width once there is room. */
+export const maxChatWidth = (
+  viewportWidth: number, treeWidth: number, pdfWidth: number,
+): number => (
+  viewportWidth > 0
+    ? Math.max(MIN_CHAT_WIDTH, Math.min(
+      MAX_CHAT_WIDTH, viewportWidth - treeWidth - pdfWidth - MIN_EDITOR_WIDTH,
+    ))
+    : MAX_CHAT_WIDTH
+)
+
+/** Whether the agent panel is open. Absent means closed, as the built-in opened.
+ *  A desktop preference, read and written only while the window is wide: while
+ *  narrow the panel covers the pane, so a desktop flag must not hide the editor. */
+export const CHAT_OPEN_KEY = 'kc:papyrus:chat-open'
+
 /** Suffixes hidden from the file tree — LaTeX build artifacts, never editable. */
 const ARTIFACT_SUFFIXES = [
   '.aux', '.bbl', '.blg', '.fdb_latexmk', '.fls', '.log', '.out',

@@ -64,9 +64,11 @@ message and the caret jumps to line 9.
 ### 3. Ask the co-author about your paper
 
 You want a second opinion on your methods section before the reading group.
-Open the paper and choose **Co-author**. Papyrus saves your work and opens a new
-chat in **Sessions** whose message box already says which paper this is and which
-file is its main document; type your request after it and send. Here the request
+Open the paper and choose **Co-author**. The agent panel opens beside the PDF on
+the paper's own chat, which already knows which paper this is and which file is
+its main document; type your request and send. The same chat comes back the next
+time you open the paper, and when the agent finishes a turn Papyrus re-reads the
+open file and recompiles. Here the request
 was to suggest two sentences in `sections/methods.tex` that could be shorter,
 without editing any file. The co-author read the section, set out each sentence
 next to a shorter version, said it had not changed any file, and pointed out one
@@ -151,10 +153,12 @@ that and shows its name under **Compiler**.
    too. **Download PDF** saves the result.
 5. **Fix errors.** A failed build opens the **Log** list under the editor. Click
    a message to jump to its line. **Log** shows or hides the list.
-6. **Ask the co-author.** Choose **Co-author**. Papyrus saves your changes and
-   opens a new chat in **Sessions** whose message box already names the paper.
-   Type what you want after it and send. When you come back to **Papyrus** it
-   re-reads the open file; press **Compile** to see the agent's changes in the PDF.
+6. **Ask the agent.** Choose **Co-author**. The agent panel opens beside the PDF
+   on the paper's own chat, which already knows the paper. Type what you want and
+   send. When the agent's turn ends, Papyrus re-reads the open file and
+   recompiles. Drag the panel's left edge to resize it; Papyrus remembers its
+   width and whether it is open. On a Kiro Crew without the embedded chat, the
+   button opens the chat in **Sessions** instead.
    If you had unsaved changes in a file the co-author also changed, Papyrus says
    **Co-author changed this file** and will not save over its version (see
    [Troubleshooting](#troubleshooting--faq)).
@@ -236,8 +240,10 @@ built-in install onto this source in place, at a commit pinned in that release:
 papers and settings stay where they are. Until a user's Kiro Crew does that, it
 keeps running its built-in copy, and nothing here changes what they run.
 [PORTING.md](PORTING.md) lists every place this copy differs from the built-in
-and why; the biggest is that the co-author opens in Sessions instead of a panel,
-because embedding a chat needs a permission the built-in never declared.
+and why. The agent panel beside the PDF came back in 0.2.4 through
+`permissions.chatSlots` and two `/api/chat` entries in `permissions.api`, grants
+the built-in never declared. After updating to 0.2.4, approve the new API
+entries on the app's page in the App Store for the panel to open.
 
 | Path | What it is |
 |---|---|

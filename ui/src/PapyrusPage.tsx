@@ -6,9 +6,10 @@
  * - **No paper open** → `ProjectList`, which follows the standard page layout
  *   (`PageHeader` + `px-4 md:px-6 pb-8` container + `StatCard` row + `Card` sections).
  * - **A paper open** → a split-pane workspace: file tree, source pane and
- *   diagnostics on the left; the rendered PDF on the right. The **Co-author**
- *   button saves the paper and opens a new chat in Sessions primed with the
- *   paper's name and main document (see `openCoAuthor`). A paper and its PDF
+ *   diagnostics on the left; the rendered PDF on the right, and the agent panel
+ *   beside the PDF: the paper's own chat, shown with the host's `ChatEmbed`
+ *   (see "Agent panel"). On a host without `ChatEmbed` the agent button opens a
+ *   new chat in Sessions instead (see `openCoAuthor`). A paper and its PDF
  *   need the full viewport, so the editor is deliberately full-bleed and carries
  *   its own toolbar.
  *
@@ -23,12 +24,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useChatLauncher } from '@kirocrew/app-sdk'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowUpFromLine, FileDown, Loader2, Play, Sparkles, TerminalSquare, ChevronDown, ChevronRight, ChevronUp } from 'lucide-react'
+import { AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowUpFromLine, ExternalLink, FileDown, Loader2, MessageSquare, Play, Sparkles, TerminalSquare, ChevronDown, ChevronRight, ChevronUp, X } from 'lucide-react'
 import { Btn } from '@kirocrew/app-sdk/ui'
 import { ErrorNotice } from '@kirocrew/app-sdk/ui'
 import { useConfirm } from './host/useConfirm'
 import { useTextPrompt } from './host/useTextPrompt'
 import { useIsMobile } from './host/useIsMobile'
+import { safeSetItem } from './host/safeStorage'
+import { ChatEmbed, type ChatEmbedRead, type ChatPanelStatus } from './hostSdk'
 import SearchableSelect from './host/SearchableSelect'
 import { papyrusApi, pdfUrl, type Diagnostic } from './api'
 import { companionContextLines, DEFAULT_MAIN_FILE } from './companionPrompt'
@@ -38,7 +41,8 @@ import {
   TREE_WIDTH_KEY, TREE_COLLAPSED_KEY, DEFAULT_TREE_WIDTH, MIN_TREE_WIDTH, MAX_TREE_WIDTH,
   COLLAPSED_TREE_WIDTH,
   PDF_WIDTH_KEY, MIN_PDF_WIDTH, maxPdfWidth, defaultPdfWidth,
-  projectQueryKey,
+  CHAT_WIDTH_KEY, DEFAULT_CHAT_WIDTH, MIN_CHAT_WIDTH, MAX_CHAT_WIDTH, CHAT_OPEN_KEY,
+  maxChatWidth, projectQueryKey,
 } from './lib'
 import { loadColumnWidth, loadColumnCollapsed } from './host/columnWidth'
 import { useColumnResize, type CollapseConfig } from './host/useColumnResize'
@@ -84,6 +88,13 @@ const loadPdfWidth = () => {
     PDF_WIDTH_KEY, MIN_PDF_WIDTH, maxPdfWidth(viewport), defaultPdfWidth(viewport),
   )
 }
+const loadChatWidth = () => loadColumnWidth(
+  CHAT_WIDTH_KEY, MIN_CHAT_WIDTH, MAX_CHAT_WIDTH, DEFAULT_CHAT_WIDTH,
+)
+// Stored '1' means open; absent or anything else means closed, as the built-in.
+const loadChatOpen = () => loadColumnCollapsed(CHAT_OPEN_KEY)
+/** Automatic tries to open the agent chat before the panel waits for a click. */
+const AGENT_CHAT_ATTEMPTS = 3
 /** The tree collapses to a strip carrying only its expand button.
  *
  * `whenNarrow` is deliberately NOT set: on a phone the tree is not a column at
@@ -167,6 +178,11 @@ export default function PapyrusPage() {
   // narrow the row becomes a column and the tree becomes a drawer reached from a
   // bar at the TOP.
   const [treeOpen, setTreeOpen] = useState(false)
+  // The agent panel beside the PDF. Closed by default; its open state is a
+  // desktop preference, so arriving narrow opens closed, and while narrow the
+  // open panel owns the pane, as the built-in's did.
+  const [chatOpen, setChatOpen] = useState(() => (isMobile ? false : loadChatOpen()))
+  const narrowChat = isMobile && chatOpen
   // Two drag splitters, each owning one column's width (the editor takes what
   // is left, so it is never the pane a drag shrinks to nothing). The PDF grip
   // sits on its column's LEFT edge, hence `edge: 'left'`: there,
@@ -186,6 +202,17 @@ export default function PapyrusPage() {
     PDF_WIDTH_KEY, loadPdfWidth, MIN_PDF_WIDTH, pdfMax,
     undefined, undefined, 'left',
   )
+  // The agent panel yields to the editor rather than squeezing it: its ceiling
+  // tracks the room the tree and the PDF leave, applied to the width rendered.
+  const chatMax = maxChatWidth(viewportWidth, tree.width, pdf.width)
+  const chat = useColumnResize(
+    CHAT_WIDTH_KEY, loadChatWidth, MIN_CHAT_WIDTH, chatMax,
+    undefined, undefined, 'left',
+  )
+  const chatWidth = Math.min(chat.width, chatMax)
+  const [slotKey, setSlotKey] = useState<string | null>(null)
+  const [slotCreating, setSlotCreating] = useState(false)
+  const [contextError, setContextError] = useState<string | null>(null)
   const [error, setError] = useState('')
   // The file whose on-disk copy diverged from an unsaved buffer (a co-author edit
   // arriving while the user was typing). Blocks saves until reconciled — see
@@ -863,6 +890,144 @@ export default function PapyrusPage() {
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [project, invalidateFiles, reloadOpenFile, detectDiskChange])
 
+  // ── Agent panel ────────────────────────────────────────────────────────────
+  // The paper's own agent chat beside the PDF, as the built-in showed it: a chat
+  // this app owns (`papyrus-<paper>`, opened by the backend through
+  // `ctx.chat_slots`), drawn with the host's `ChatEmbed`. A host without
+  // `ChatEmbed` keeps the Sessions launch (`openCoAuthor`).
+
+  // A different paper means a different chat.
+  useEffect(() => {
+    setSlotKey(null)
+    setContextError(null)
+  }, [project])
+
+  /** Open, or reopen, the paper's chat. A chat with no message yet gets the
+   *  paper's context silently, as the built-in's new chat did. The context waits
+   *  in the gateway's memory until the first message, and a restart or its
+   *  hour's expiry drops it, so an empty chat is handed it on every open; once
+   *  the chat has a message, it already carried the context and gets none.
+   *  shortcut: reopening an empty chat within the hour queues the same context
+   *  again (the gateway keeps no per-source dedup and shows apps no queue);
+   *  upgrade if the host ever lets an app read its pending context. */
+  const startSession = useCallback(async () => {
+    if (!project || slotCreating) return
+    const paper = project
+    setSlotCreating(true)
+    try {
+      const { key, empty } = await papyrusApi.agentChat(paper)
+      if (projectRef.current !== paper) return
+      if (empty) {
+        try {
+          await papyrusApi.agentContext(key, companionContext())
+          setContextError(null)
+        } catch {
+          setContextError(i18nT('apps.papyrus.workspace.context_not_attached'))
+        }
+      }
+      setSlotKey(key)
+      setStartFailures(0)
+    } catch (err) {
+      if (projectRef.current !== paper) return
+      // Only the last automatic attempt reports: an app just updated can answer
+      // its first request before its routes are back.
+      setStartFailures(n => {
+        if (n + 1 >= AGENT_CHAT_ATTEMPTS) setError(err instanceof Error ? err.message : String(err))
+        return n + 1
+      })
+    } finally {
+      setSlotCreating(false)
+    }
+  }, [project, slotCreating, companionContext])
+
+  // Open the chat whenever the panel is open on a paper with none yet: the
+  // toolbar toggle, and a reload or paper switch that finds the panel open. A
+  // failed open is retried a few times with a growing delay, never in a loop;
+  // after that the panel offers "Start a session".
+  const [startFailures, setStartFailures] = useState(0)
+  useEffect(() => { setStartFailures(0) }, [project])
+  useEffect(() => {
+    if (!chatOpen || !ChatEmbed || !project || slotKey || slotCreating) return
+    if (startFailures >= AGENT_CHAT_ATTEMPTS) return
+    if (startFailures === 0) { void startSession(); return }
+    const timer = setTimeout(() => { void startSession() }, 1000 * 3 ** (startFailures - 1))
+    return () => clearTimeout(timer)
+  }, [chatOpen, project, slotKey, slotCreating, startFailures, startSession])
+
+  const toggleChat = useCallback(() => {
+    if (!ChatEmbed) { void openCoAuthor(); return }
+    setChatOpen(open => !open)
+    setStartFailures(0)
+  }, [openCoAuthor])
+
+  /** Leave for the full chat page on the same chat, saving the buffer first. */
+  const openFullChat = useCallback(async () => {
+    if (!slotKey || !(await flushBuffer())) return
+    openChat({ slotKey })
+  }, [slotKey, flushBuffer, openChat])
+
+  // Remember the open state from here, so the toggle, the panel's close button
+  // and leaving a paper are all kept. Desktop only: dismissing the panel while
+  // narrow, where it covers the pane, must not rewrite the desktop layout, and
+  // arriving from narrow reads the preference back instead of writing it.
+  const wasMobileRef = useRef(isMobile)
+  useEffect(() => {
+    const wasMobile = wasMobileRef.current
+    wasMobileRef.current = isMobile
+    if (isMobile) return
+    if (wasMobile) {
+      setChatOpen(loadChatOpen())
+      return
+    }
+    safeSetItem(CHAT_OPEN_KEY, chatOpen ? '1' : '0')
+  }, [chatOpen, isMobile])
+
+  // When the agent finishes a turn, re-read the open file and recompile: the
+  // agent edits the paper on disk, so the pane is stale until this runs. Keyed
+  // on an idle read that follows a running one, or that shows rows the last idle
+  // read did not (a short turn can start and end between two reads). `false`:
+  // do NOT flush, the agent just wrote the file and the buffer is the stale copy.
+  const chatRunningRef = useRef(false)
+  const chatRowsRef = useRef('')
+  const idleRowsRef = useRef<string | null>(null)
+  useEffect(() => {
+    chatRunningRef.current = false
+    chatRowsRef.current = ''
+    idleRowsRef.current = null
+  }, [slotKey])
+  const onChatStatus = useCallback((status: ChatPanelStatus) => {
+    if (status.state === 'shown') chatRowsRef.current = status.mids.join(',')
+  }, [])
+  const onChatRead = useCallback((read: ChatEmbedRead) => {
+    const wasRunning = chatRunningRef.current
+    chatRunningRef.current = read.running
+    if (read.running || !project) return
+    const rows = chatRowsRef.current
+    const firstIdle = idleRowsRef.current === null
+    const newRows = !firstIdle && rows !== idleRowsRef.current
+    idleRowsRef.current = rows
+    if (!wasRunning && !newRows) return
+    const paper = project
+    void (async () => {
+      let refreshed = false
+      try {
+        await invalidateFiles()
+        if (dirtyRef.current) await detectDiskChange()
+        else await reloadOpenFile(false)
+        refreshed = true
+      } catch {
+        // Not worth a banner: the next open or save recovers.
+      }
+      if (!refreshed || projectRef.current !== paper) return
+      try {
+        const result = await papyrusApi.compile(paper)
+        if (projectRef.current === paper) applyCompileResult(result)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err))
+      }
+    })()
+  }, [project, invalidateFiles, detectDiskChange, reloadOpenFile, applyCompileResult])
+
   // ── Derived ───────────────────────────────────────────────────────────────
 
   const counts = useMemo(() => countDiagnostics(diagnostics), [diagnostics])
@@ -930,7 +1095,10 @@ export default function PapyrusPage() {
     setCompileLog('')
     setHasPdf(false)
     setCompileMs(null)
-  }, [project, flushBuffer])
+    // Back to the SAVED panel preference, not a hard close: leaving a paper is
+    // not a decision to close the agent panel. Narrow reads closed, as on mount.
+    setChatOpen(isMobile ? false : loadChatOpen())
+  }, [project, flushBuffer, isMobile])
 
   const openProject = useCallback((name: string) => {
     setError('')
@@ -1129,8 +1297,12 @@ export default function PapyrusPage() {
           </>
         )}
 
-        <Btn onClick={() => { void openCoAuthor() }} title={i18nT('apps.papyrus.coAuthor.open_in_chat_page')}>
-          <Sparkles className="lucide-inline" />
+        <Btn
+          onClick={toggleChat}
+          aria-pressed={ChatEmbed ? chatOpen : undefined}
+          title={ChatEmbed ? undefined : i18nT('apps.papyrus.coAuthor.open_in_chat_page')}
+        >
+          {ChatEmbed && chatOpen ? <MessageSquare className="lucide-inline" /> : <Sparkles className="lucide-inline" />}
           {i18nT('apps.papyrus.workspace.co_author')}
         </Btn>
       </div>
@@ -1146,7 +1318,7 @@ export default function PapyrusPage() {
             columns own persisted widths, so the editor takes what is left and a
             wider window grows the text being written instead of rescaling a
             preview the user just sized. */}
-        <div className={`flex flex-col flex-1 min-w-0 ${isMobile ? 'min-h-0' : ''}`}>
+        <div className={`flex flex-col flex-1 min-w-0 ${isMobile ? 'min-h-0' : ''} ${narrowChat ? 'hidden' : ''}`}>
           {/* Narrow: the tree is reached from the TOP, so it reserves no
               horizontal space and the editor gets the full width. */}
           {isMobile && (
@@ -1312,12 +1484,84 @@ export default function PapyrusPage() {
         )}
         <div
           className={`flex flex-col min-w-0 min-h-0 ${isMobile
-            ? 'w-full shrink-0 max-h-[45vh] border-t border-border'
+            ? `w-full shrink-0 max-h-[45vh] border-t border-border ${narrowChat ? 'hidden' : ''}`
             : 'shrink-0 border-l border-border'}`}
           style={{ width: isMobile ? undefined : pdf.width }}
         >
           <PdfPreview src={pdfSrc} downloadName={`${project}.pdf`} />
         </div>
+
+        {/* Drag handle, then the agent panel, beside the PDF. */}
+        {chatOpen && ChatEmbed && !isMobile && (
+          <ResizeHandle
+            handleProps={chat.handleProps}
+            label={i18nT('apps.papyrus.coAuthor.agent_panel')}
+            onNudge={chat.nudge}
+            value={chatWidth}
+            min={MIN_CHAT_WIDTH}
+            max={chatMax}
+          />
+        )}
+        {chatOpen && ChatEmbed && (
+          <div
+            role="region"
+            aria-label={i18nT('apps.papyrus.coAuthor.agent_panel')}
+            className={`flex flex-col min-h-0 ${isMobile ? 'flex-1 w-full' : 'shrink-0'}`}
+            style={{ width: isMobile ? undefined : chatWidth }}
+          >
+            <div className="flex items-center justify-end gap-1 px-2 py-1 border-b border-border">
+              {slotKey && (
+                <Btn
+                  onClick={() => { void openFullChat() }}
+                  title={i18nT('apps.papyrus.coAuthor.open_in_chat_page')}
+                  aria-label={i18nT('apps.papyrus.coAuthor.open_in_chat_page')}
+                >
+                  <ExternalLink className="lucide-inline" />
+                </Btn>
+              )}
+              <Btn
+                onClick={() => setChatOpen(false)}
+                title={i18nT('apps.papyrus.coAuthor.close_panel')}
+                aria-label={i18nT('apps.papyrus.coAuthor.close_panel')}
+              >
+                <X className="lucide-inline" />
+              </Btn>
+            </div>
+            <ErrorNotice
+              className="m-2 animate-rise"
+              message={contextError}
+              title={i18nT('apps.papyrus.workspace.context_notice_title')}
+              onDismiss={() => setContextError(null)}
+            />
+            <div className="flex-1 min-h-0 flex flex-col">
+              {slotKey ? (
+                <ChatEmbed
+                  key={slotKey}
+                  slotKey={slotKey}
+                  frameless
+                  startAtBottom
+                  onRead={onChatRead}
+                  onStatus={onChatStatus}
+                />
+              ) : (
+                <div className="p-3 text-sm text-muted-foreground">
+                  {slotCreating
+                    ? (
+                      <>
+                        <Loader2 className="lucide-inline animate-spin motion-reduce:animate-none" />
+                        {' '}{i18nT('apps.papyrus.coAuthor.starting_session')}
+                      </>
+                    )
+                    : (
+                      <Btn onClick={() => { void startSession() }}>
+                        {i18nT('apps.papyrus.coAuthor.start_a_session')}
+                      </Btn>
+                    )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
       </div>
       {confirmDialog}

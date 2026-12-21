@@ -2,6 +2,7 @@
   "apps": {
     "papyrus": {
       "coAuthor": {
+        "agent_panel": "Papyrus エージェント",
         "close_co_author_panel": "共著者パネルを閉じる",
         "close_panel": "パネルを閉じます。セッションは開いたままです",
         "co_author": "共著者",

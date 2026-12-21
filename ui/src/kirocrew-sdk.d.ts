@@ -64,6 +64,29 @@ declare module '@kirocrew/app-sdk' {
 
   // Level 1 (feature-detect before use).
   export const APP_SDK_LEVEL: number | undefined
+
+  /** One landed read of an embedded chat (`ChatEmbed`'s `onRead`). */
+  export interface ChatEmbedRead {
+    at: number
+    running: boolean
+  }
+
+  /** What an embedded chat shows (`ChatEmbed`'s `onStatus`, level 47; an older host never calls it). */
+  export type ChatPanelStatus =
+    | { state: 'opening' }
+    | { state: 'shown'; mids: string[] }
+    | { state: 'failed'; error: string }
+    | { state: 'gone' }
+
+  // Read through hostSdk.ts only: the host's native transcript and composer for a
+  // chat slot the app owns.
+  export const ChatEmbed: import('react').ComponentType<{
+    slotKey: string
+    frameless?: boolean
+    startAtBottom?: boolean
+    onRead?: (read: ChatEmbedRead) => void
+    onStatus?: (status: ChatPanelStatus) => void
+  }> | undefined
 }
 
 declare module '@kirocrew/app-sdk/ui' {

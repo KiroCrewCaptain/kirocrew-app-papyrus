@@ -130,7 +130,7 @@ def _registered_routes() -> list[tuple[str, str, Any]]:
         (r.method, f"{routes.API_BASE}{r.path}", functools.partial(_dispatch, r.handler, ctx))
         for r in routes.register_routes(ctx)
     ]
-    assert len(found) == 20, found
+    assert len(found) == 21, found
     return found
 
 
@@ -173,7 +173,7 @@ class TestOwnerGate:
             guarded = routes._owner_only(_record)
             response = await guarded(_gated_request(method, path, user=_OWNER), _host.bound())
             assert response.status == 200, f"owner refused on {method} {path} ({handler.__name__})"
-        assert len(reached) == 20
+        assert len(reached) == 21
 
     async def test_registered_push_and_commit_never_reach_git_for_a_non_owner(
         self, enabled: None, data_root: Path, monkeypatch: pytest.MonkeyPatch
@@ -234,7 +234,9 @@ class TestRouteRegistration:
 
     def test_the_route_table_is_the_builtins(self) -> None:
         """The same 20 method/path pairs the built-in registered, relative to the
-        app's base, so every URL the dashboard page calls is unchanged."""
+        app's base, so every URL the dashboard page calls is unchanged, plus
+        ``POST /agent-chat``, which opens the agent panel's chat (the built-in's
+        page opened it through the dashboard's own client)."""
         records = routes.register_routes(_host.bound())
         assert sorted((r.method, r.path) for r in records) == sorted(
             [
@@ -245,7 +247,7 @@ class TestRouteRegistration:
                 ("DELETE", "/file"), ("PUT", "/main"), ("PUT", "/title"),
                 ("POST", "/compile"), ("GET", "/pdf"),
                 ("GET", "/git"), ("POST", "/git/commit"), ("POST", "/git/push"),
-                ("POST", "/git/pull"),
+                ("POST", "/git/pull"), ("POST", "/agent-chat"),
             ]
         )
 
@@ -1951,3 +1953,102 @@ class TestPaperTitleRoute:
             )
         )
         assert _FAKE_AWS_SECRET not in _json_of(response)["title"]
+
+
+class _FakeChatSlots:
+    """``ctx.chat_slots`` as the agent-chat route uses it: one dict of live slots."""
+
+    def __init__(self) -> None:
+        self.live: dict[str, SimpleNamespace] = {}
+        self.saved: set[str] = set()
+        self.titles: dict[str, str] = {}
+        self.roles: dict[str, list[str]] = {}
+        self.refuse = False
+
+    def get(self, state: Any, key: str) -> Any:
+        return self.live.get(key)
+
+    async def restore(self, state: Any, key: str, *, adopt_closed: bool) -> Any:
+        assert adopt_closed is True
+        if key in self.saved:
+            self.live[key] = SimpleNamespace(key=key)
+        return self.live.get(key)
+
+    async def open(self, state: Any, key: str) -> tuple[Any, bool]:
+        if self.refuse:
+            raise PermissionError("not yours")
+        if key in self.live:
+            return self.live[key], False
+        self.live[key] = SimpleNamespace(key=key)
+        return self.live[key], True
+
+    def set_title(self, state: Any, slot: Any, title: str, *, only_untitled: bool = False) -> bool:
+        assert only_untitled is True
+        self.titles.setdefault(slot.key, title)
+        return True
+
+    def status(self, state: Any, key: str) -> dict[str, Any] | None:
+        if key not in self.live:
+            return None
+        return {"key": key, "running": False, "roles": list(self.roles.get(key, []))}
+
+
+def _agent_request(name: str) -> web.Request:
+    app = web.Application()
+    app["state"] = SimpleNamespace()
+    request = make_mocked_request("POST", "/api/apps/papyrus/agent-chat", app=app)
+    request.json = mock.AsyncMock(return_value={"name": name})  # type: ignore[method-assign]
+    request._payload_length = len(json.dumps({"name": name}))  # type: ignore[attr-defined]
+    return request
+
+
+@pytest.mark.asyncio
+class TestAgentChat:
+    async def test_opens_one_chat_per_paper_and_reopens_it(self, app_ctx: FakeCtx, project: Path) -> None:
+        slots = _FakeChatSlots()
+        app_ctx.chat_slots = slots  # type: ignore[attr-defined]
+        first = _json_of(await routes._handle_agent_chat(_agent_request("my-paper")))
+        assert first == {"key": "papyrus-my-paper", "created": True, "empty": True}
+        assert slots.titles["papyrus-my-paper"] == "Papyrus: my-paper"
+        slots.roles["papyrus-my-paper"] = ["user", "notice", "assistant"]
+        again = _json_of(await routes._handle_agent_chat(_agent_request("my-paper")))
+        assert again == {"key": "papyrus-my-paper", "created": False, "empty": False}
+
+    async def test_a_reopened_chat_with_no_message_is_empty(self, app_ctx: FakeCtx, project: Path) -> None:
+        # The paper's context waits in the gateway's memory, so a restart or its
+        # expiry before the first message drops it: the page needs to know.
+        slots = _FakeChatSlots()
+        app_ctx.chat_slots = slots  # type: ignore[attr-defined]
+        await routes._handle_agent_chat(_agent_request("my-paper"))
+        again = _json_of(await routes._handle_agent_chat(_agent_request("my-paper")))
+        assert again == {"key": "papyrus-my-paper", "created": False, "empty": True}
+        slots.roles["papyrus-my-paper"] = ["notice", "assistant"]
+        body = _json_of(await routes._handle_agent_chat(_agent_request("my-paper")))
+        assert body["empty"] is True
+
+    async def test_a_closed_chat_is_restored_not_created_anew(self, app_ctx: FakeCtx, project: Path) -> None:
+        slots = _FakeChatSlots()
+        slots.saved.add("papyrus-my-paper")
+        app_ctx.chat_slots = slots  # type: ignore[attr-defined]
+        slots.roles["papyrus-my-paper"] = ["user", "assistant"]
+        body = _json_of(await routes._handle_agent_chat(_agent_request("my-paper")))
+        assert body == {"key": "papyrus-my-paper", "created": False, "empty": False}
+
+    async def test_answers_409_without_the_seam(self, app_ctx: FakeCtx, project: Path) -> None:
+        response = await routes._handle_agent_chat(_agent_request("my-paper"))
+        assert response.status == 409
+        assert _json_of(response)["code"] == "agent_chat_unavailable"
+
+    async def test_answers_403_when_the_host_refuses_the_key(self, app_ctx: FakeCtx, project: Path) -> None:
+        slots = _FakeChatSlots()
+        slots.refuse = True
+        app_ctx.chat_slots = slots  # type: ignore[attr-defined]
+        response = await routes._handle_agent_chat(_agent_request("my-paper"))
+        assert response.status == 403
+
+    async def test_an_unknown_paper_opens_nothing(self, app_ctx: FakeCtx, data_root: Path) -> None:
+        slots = _FakeChatSlots()
+        app_ctx.chat_slots = slots  # type: ignore[attr-defined]
+        with pytest.raises(web.HTTPNotFound):
+            await routes._handle_agent_chat(_agent_request("absent"))
+        assert slots.live == {}
