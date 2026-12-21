@@ -622,12 +622,38 @@ async def _remove_tree(path: Path) -> None:
         await asyncio.to_thread(platform_compat.rmtree_force, path)
 
 
+def _porcelain_changes(output: str) -> list[str]:
+    """``git status --porcelain -z`` output as one ``XY name`` line per change.
+
+    ``-z`` prints each name as it is. Without it git C-quotes a name holding a
+    space, a non-ASCII byte or a control character, so ``café.tex`` would read
+    ``"caf\\303\\251.tex"``. A rename or copy entry is followed by a field of its
+    own holding the source name, shown as ``XY source -> name``.
+    """
+    fields = output.split("\0")
+    changes: list[str] = []
+    index = 0
+    while index < len(fields):
+        entry = fields[index]
+        index += 1
+        if not entry:
+            continue
+        code = entry[:2]
+        if "R" in code or "C" in code:
+            source = fields[index] if index < len(fields) else ""
+            index += 1
+            changes.append(f"{code} {source} -> {entry[3:]}")
+        else:
+            changes.append(entry)
+    return changes
+
+
 async def status(project: Path) -> GitStatus:
     """Collect the project's git state, or ``is_git=False`` when it is not a repo."""
     if not await asyncio.to_thread(is_git_repo, project):
         return GitStatus(is_git=False)
 
-    _c, porcelain, _e = await _git(["status", "--porcelain"], cwd=project)
+    _c, porcelain, _e = await _git(["status", "--porcelain", "-z"], cwd=project)
     _c, branch_out, _e = await _git(["branch", "--show-current"], cwd=project)
     _c, log_out, _e = await _git(
         ["log", f"-{RECENT_COMMITS}", "--oneline", "--no-color"], cwd=project
@@ -644,7 +670,7 @@ async def status(project: Path) -> GitStatus:
         if parsed is not None:
             ahead, behind = parsed.ahead, parsed.behind
 
-    changed = [line for line in porcelain.strip().splitlines() if line]
+    changed = _porcelain_changes(porcelain)
     return GitStatus(
         is_git=True,
         branch=branch_out.strip(),

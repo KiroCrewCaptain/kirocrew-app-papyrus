@@ -279,7 +279,7 @@ class TestStatus:
 
     async def test_collects_branch_dirtiness_and_remote(self, repo: Path) -> None:
         script = _GitScript({
-            "status": (0, " M main.tex\n?? new.tex\n", ""),
+            "status": (0, " M main.tex\0?? new.tex\0", ""),
             "branch": (0, "main\n", ""),
             "log": (0, "abc123 first\n", ""),
             "remote": (0, "origin\n", ""),
@@ -292,11 +292,11 @@ class TestStatus:
         assert result.dirty is True
         assert result.has_remote is True
         assert (result.ahead, result.behind) == (2, 1)
-        assert len(result.changes) == 2
+        assert result.changes == [" M main.tex", "?? new.tex"]
         assert result.recent_commits == ["abc123 first"]
 
     async def test_clean_tree_is_not_dirty(self, repo: Path) -> None:
-        script = _GitScript({"status": (0, "\n", ""), "branch": (0, "main\n", "")})
+        script = _GitScript({"status": (0, "", ""), "branch": (0, "main\n", "")})
         with mock.patch.object(gitops, "_git", script):
             result = await gitops.status(repo)
         assert result.dirty is False
@@ -315,11 +315,51 @@ class TestStatus:
         assert (result.ahead, result.behind) == (0, 0)
 
     async def test_changes_are_bounded(self, repo: Path) -> None:
-        many = "\n".join(f" M f{i}.tex" for i in range(500))
+        many = "\0".join(f" M f{i}.tex" for i in range(500))
         script = _GitScript({"status": (0, many, "")})
         with mock.patch.object(gitops, "_git", script):
             result = await gitops.status(repo)
         assert len(result.changes) == 200
+
+    async def test_names_git_would_quote_are_listed_as_they_are(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A plain `git status --porcelain` C-quotes a name holding a non-ASCII byte, a
+        space, a tab, a newline, a quote or a backslash. Read from real git, each is
+        listed as the name itself, and a rename keeps its `source -> name` form."""
+        if not shutil.which("git"):  # pragma: no cover - git is present on CI
+            pytest.skip("git is not installed")
+        for key, value in _hermetic_git_env().items():
+            monkeypatch.setenv(key, value)
+        project = tmp_path / "paper"
+        project.mkdir()
+
+        def raw_git(*args: str) -> None:
+            subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                cwd=project,
+                capture_output=True,
+                timeout=60,
+                check=True,
+            )
+
+        raw_git("init", "-q")
+        (project / "old name.tex").write_text("x\n", encoding="utf-8")
+        raw_git("add", "-A")
+        raw_git("commit", "-q", "-m", "i")
+        raw_git("mv", "old name.tex", "new name.tex")
+        names = ["café.tex", "two words.tex"]
+        if os.name != "nt":
+            # Windows refuses these characters in a file name.
+            names += ["tab\tname.tex", "new\nline.tex", 'say "hi".tex', "back\\slash.tex"]
+        for name in names:
+            (project / name).write_text("x\n", encoding="utf-8")
+
+        result = await gitops.status(project)
+
+        assert sorted(result.changes) == sorted(
+            ["R  old name.tex -> new name.tex", *(f"?? {name}" for name in names)]
+        )
 
 
 @pytest.mark.asyncio
