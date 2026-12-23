@@ -102,6 +102,8 @@
         "commit_message_prompt": "Décrivez ce commit. Il inclut toutes les modifications de l’article.",
         "compile": "Compiler",
         "compiling": "Compilation…",
+        "agent_notice_title": "Ouvert avec l’agent intégré",
+        "agent_not_used": "L’agent « {{name}} » n’a pas pu être utilisé pour ce chat.",
         "context_not_attached": "Mentionne l'article dans ton prochain message pour que le coauteur puisse le voir. Tu peux fermer cet avis une fois la mention faite.",
         "context_notice_title": "Impossible de partager cet article avec le coauteur",
         "cursor_position": "Ligne {{line}}, col. {{column}}",
@@ -134,7 +136,9 @@
         "agent_missing_option": "{{name}} (non installé)",
         "no_agents": "Aucun autre agent n’est installé sur cet ordinateur. Les agents ajoutés à ~/.kiro/agents/ apparaissent dans cette liste.",
         "uses_agent": "L’agent « {{name}} » s’ouvre à côté de votre article.",
-        "agent_not_installed": "Aucun agent nommé « {{name}} » n’est installé sur cet ordinateur, donc l’agent intégré s’ouvre à côté de votre article."
+        "agent_not_installed": "Aucun agent nommé « {{name}} » n’est installé sur cet ordinateur, donc l’agent intégré s’ouvre à côté de votre article.",
+        "new_chats_only": "Les nouveaux chats d’article utilisent ce choix ; un article qui a déjà un chat garde l’agent de ce chat.",
+        "choice_needs_update": "Mettez à jour Kiro Crew pour choisir un autre agent ; cette version ouvre toujours l’agent intégré."
       }
     }
   },

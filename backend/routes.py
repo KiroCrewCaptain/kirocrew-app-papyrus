@@ -12,7 +12,7 @@ Routes (browser-facing, same-origin authed; paths relative to the app's base):
 
   GET    /health                    -> {"status","compiler","git","managed"}
   POST   /compiler/provision        -> 202, then poll /health
-  GET    /settings                  -> {"agent","custom_agent","custom_agent_installed","effective_agent","installed_agents"}
+  GET    /settings                  -> {"agent","custom_agent","custom_agent_installed","effective_agent","installed_agents","agent_choice"}
   PUT    /settings                  {"agent","custom_agent"?}
   GET    /projects                  -> {"projects": [...]}
   POST   /projects                  {"name", "template"?}
@@ -353,14 +353,31 @@ async def _handle_health(request: web.Request) -> web.StreamResponse:
 # ── app settings ────────────────────────────────────────────────────────────
 
 
+def _agents_unavailable() -> web.Response:
+    return web.json_response(
+        {"error": "the list of agents cannot be read right now", "code": "agents_unavailable"},
+        status=503,
+    )
+
+
 async def _handle_get_settings(request: web.Request) -> web.StreamResponse:
     """GET /settings — which agent opens beside a paper.
 
     ``effective_agent`` is the one it will really open, ``""`` for the built-in
     agent, which it also is when the chosen agent is not installed.
     ``installed_agents`` is the list the person can choose from: names only.
+    ``agent_choice`` is false on a Kiro Crew that cannot open a chosen agent.
     """
-    return web.json_response(await asyncio.to_thread(settings.settings_payload))
+    names = await _host.agent_names(request)
+    if names is None:
+        return _agents_unavailable()
+    return web.json_response(
+        await asyncio.to_thread(
+            settings.settings_payload,
+            settings.selectable(names),
+            agent_choice=_host.agent_choice_available(),
+        )
+    )
 
 
 async def _handle_put_settings(request: web.Request) -> web.StreamResponse:
@@ -395,16 +412,21 @@ async def _handle_put_settings(request: web.Request) -> web.StreamResponse:
                 status=400,
             )
 
+    names = await _host.agent_names(request)
+    if names is None:
+        return _agents_unavailable()
+    agents = settings.selectable(names)
+
     def _save() -> dict[str, Any] | None:
         # The name that would be saved: the one sent, or for `custom` the saved one.
         # Switching to the built-in agent stays possible after that agent is gone.
         target = name
         if target is None and mode == settings.CUSTOM:
             target = settings.read_settings()[settings.CUSTOM_AGENT_KEY]
-        if target and not settings.agent_installed(target):
+        if target and target not in agents:
             return None
         settings.write_settings(mode, name)
-        return settings.settings_payload()
+        return settings.settings_payload(agents, agent_choice=_host.agent_choice_available())
 
     try:
         payload = await asyncio.to_thread(_save)
@@ -1169,13 +1191,19 @@ async def _handle_agent_chat(request: web.Request) -> web.StreamResponse:
     One chat per paper, owned by this app (``permissions.chatSlots``) and keyed
     ``papyrus-<paper>``, so the panel beside the PDF comes back to the same
     conversation on every visit. Like the built-in's session it is persistent,
-    titled ``Papyrus: <paper>`` and runs the person's default agent. ``created``
+    titled ``Papyrus: <paper>``. A new chat opens on the agent the person chose in
+    the settings, else on their default agent; the gateway fixes a chat's agent when
+    it is created, so one that exists keeps its own. ``agent`` names the chosen agent
+    an empty chat runs on, and ``agent_fallback`` the chosen one a new chat could not
+    use (gone, or refused by the gateway: an app's chat never runs as a Bot); each is
+    there only when it applies. ``created``
     says the chat is new; ``empty`` says it holds no message the person sent,
     so the page hands it the paper's context. That context waits in the
     gateway's memory for the first message, so a restart or its hour's expiry
     drops it: an empty chat is handed it again on every open until the first
     message carries it. The chat's rows are read as roles only
-    (``chat_slots.status``), never their text.
+    (``chat_slots.status``), never their text; a gateway without that read reports
+    only a new chat as empty.
     """
     body = await _json_body(request)
     name = _str_field(body, "name")
@@ -1190,18 +1218,38 @@ async def _handle_agent_chat(request: web.Request) -> web.StreamResponse:
     state = request.app["state"]
     key = f"{ctx.name}-{name}"
     try:
-        if slots.get(state, key) is None:
-            await slots.restore(state, key, adopt_closed=True)
-        slot, created = await slots.open(state, key)
+        live = slots.get(state, key)
+        if live is None:
+            live = await slots.restore(state, key, adopt_closed=True)
+        chosen = ""
+        if _host.agent_choice_available():
+            chosen = await asyncio.to_thread(settings.chosen_agent)
+        slot = None
+        if live is None and chosen and chosen in (await _host.agent_names(request) or ()):
+            try:
+                slot, created = await slots.open(state, key, agent=chosen)
+            except PermissionError:
+                logger.warning("papyrus: this Kiro Crew refused the chosen agent for a paper chat")
+        on_chosen = slot is not None
+        if slot is None:
+            slot, created = await slots.open(state, key)
     except PermissionError:
         return web.json_response(
             {"error": "the chat for this paper is not Papyrus's", "code": "agent_chat_refused"},
             status=403,
         )
     slots.set_title(state, slot, f"Papyrus: {name}", only_untitled=True)
-    status = slots.status(state, slot.key) or {}
-    empty = bool(created) or "user" not in (status.get("roles") or [])
-    return web.json_response({"key": slot.key, "created": bool(created), "empty": empty})
+    read_status = getattr(slots, "status", None)
+    status = (read_status(state, slot.key) if callable(read_status) else None) or {}
+    empty = bool(created) or (
+        callable(read_status) and "user" not in (status.get("roles") or [])
+    )
+    answer: dict[str, Any] = {"key": slot.key, "created": bool(created), "empty": empty}
+    if created and chosen:
+        answer["agent" if on_chosen else "agent_fallback"] = chosen
+    elif empty and chosen and status.get("agent") == chosen:
+        answer["agent"] = chosen
+    return web.json_response(answer)
 
 
 ROUTES: tuple[tuple[str, str, _Handler], ...] = (

@@ -5,13 +5,13 @@ The one setting is which agent opens beside a paper. What must hold:
 * the default, and anything the reader cannot trust, is the built-in agent;
 * a saved choice reads back, and switching to built-in keeps the saved name;
 * only a valid agent name is ever saved, and a refusal writes nothing;
-* the agents offered are the names the global agent configs declare, and only
-  those names leave the backend;
+* the agents offered are the templates in the gateway's own agent list, and only
+  their names leave the backend;
 * a name that is not one of them is refused at save time, and writes nothing;
 * the agent the button opens is the custom one only when it is chosen AND still
   installed: an agent removed after it was saved falls back to the built-in one.
 
-No test reads the real home: ``settings.agents_dir`` points at a temporary folder.
+The gateway's list is :class:`tests.fakehost.FakeRoster`.
 """
 
 from __future__ import annotations
@@ -26,20 +26,15 @@ from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
 from backend import _host, routes, settings, store
+from fakehost import FakeCtx, FakeRoster
 
 
 @pytest.fixture()
-def agents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    folder = tmp_path / "agents"
-    folder.mkdir()
-    monkeypatch.setattr(settings, "agents_dir", lambda: folder)
-    return folder
-
-
-def _install(folder: Path, file_name: str, name: str) -> Path:
-    path = folder / file_name
-    path.write_text(json.dumps({"name": name, "prompt": "write well"}), encoding="utf-8")
-    return path
+def agents(app_ctx: FakeCtx) -> FakeRoster:
+    roster = FakeRoster()
+    app_ctx.sdk_level = _host.AGENT_CHOICE_SDK_LEVEL
+    app_ctx.agent_roster = roster  # type: ignore[attr-defined]
+    return roster
 
 
 def _request(method: str, body: dict[str, Any] | None = None) -> web.Request:
@@ -117,85 +112,62 @@ class TestWriteSettings:
         assert not _settings_file().exists()
 
 
-# ── installed detection ─────────────────────────────────────────────────────
+# ── the agents offered ──────────────────────────────────────────────────────
 
 
-class TestInstalledAgents:
-    def test_the_declared_names_are_listed_sorted_and_once(self, agents: Path) -> None:
-        _install(agents, "zeta.json", "zeta")
-        _install(agents, "local-Package-my-writer.json", "my-writer")
-        _install(agents, "my-writer.json", "my-writer")
-        _install(agents, "file-name-is-not-the-name.json", "alpha")
-        assert settings.installed_agents() == ["alpha", "my-writer", "zeta"]
-        assert settings.agent_installed("alpha") and not settings.agent_installed("file-name-is-not-the-name")
+@pytest.mark.asyncio
+class TestOfferedAgents:
+    async def _offered(self) -> list[str]:
+        return _json_of(await routes._handle_get_settings(_request("GET")))["installed_agents"]
 
-    def test_only_the_name_of_a_config_is_kept(self, agents: Path) -> None:
-        _install(agents, "my-writer.json", "my-writer")
-        listed = settings.installed_agents()
-        assert listed == ["my-writer"] and all(isinstance(n, str) for n in listed)
-        payload = settings.settings_payload()
-        assert "write well" not in json.dumps(payload) and str(agents) not in json.dumps(payload)
+    async def test_the_names_are_listed_sorted_and_once(self, agents: FakeRoster) -> None:
+        for name in ("zeta", "my-writer", "my-writer", "alpha"):
+            agents.install(name)
+        assert await self._offered() == ["alpha", "my-writer", "zeta"]
 
-    @pytest.mark.parametrize(
-        "config",
-        [
-            "{",
-            "[1]",
-            json.dumps({"prompt": "no name"}),
-            json.dumps({"name": 7}),
-            json.dumps({"name": "../escape"}),
-            json.dumps({"name": "two words"}),
-            json.dumps({"name": "x" * 65}),
-        ],
-    )
-    def test_a_config_without_a_valid_name_is_left_out(self, agents: Path, config: str) -> None:
-        (agents / "bad.json").write_text(config, encoding="utf-8")
-        _install(agents, "good.json", "good")
-        assert settings.installed_agents() == ["good"]
+    async def test_a_bot_and_a_markdown_only_agent_are_left_out(self, agents: FakeRoster) -> None:
+        agents.install("a-bot", selection_kind="member")
+        agents.install("notes", markdown_only=True)
+        agents.install("good")
+        assert await self._offered() == ["good"]
 
-    def test_a_huge_config_is_skipped(self, agents: Path) -> None:
-        (agents / "big.json").write_text(
-            json.dumps({"name": "big", "pad": "x" * settings.AGENT_CONFIG_MAX_BYTES}), encoding="utf-8"
-        )
-        assert settings.installed_agents() == []
+    @pytest.mark.parametrize("name", [7, "../escape", "two words", "x" * 65, "", "*"])
+    async def test_a_name_this_app_cannot_save_is_left_out(self, agents: FakeRoster, name: Any) -> None:
+        agents.install(name)
+        agents.install("good")
+        assert await self._offered() == ["good"]
 
-    def test_a_symlinked_config_is_not_followed(self, agents: Path, tmp_path: Path) -> None:
-        outside = _install(tmp_path, "outside.json", "outside")
-        try:
-            (agents / "outside.json").symlink_to(outside)
-        except OSError:
-            pytest.skip("this platform cannot create a symlink here")
-        assert settings.installed_agents() == []
+    async def test_only_the_name_of_an_agent_is_kept(self, agents: FakeRoster) -> None:
+        agents.install("my-writer", description="write well")
+        response = await routes._handle_get_settings(_request("GET"))
+        assert "write well" not in json.dumps(_json_of(response))
 
-    def test_other_files_are_not_read(self, agents: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        _install(agents, "a.json", "a")
-        (agents / "a.lock").write_text(json.dumps({"name": "lock"}), encoding="utf-8")
-        opened: list[str] = []
-        real = _host.read_bytes_nofollow
+    async def test_a_compressed_list_is_read(self, agents: FakeRoster) -> None:
+        agents.install("my-writer")
+        agents.compress = True
+        assert await self._offered() == ["my-writer"]
 
-        def _spy(path: str, *args: Any, **kwargs: Any) -> bytes | None:
-            opened.append(Path(path).name)
-            return real(path, *args, **kwargs)
+    @pytest.mark.parametrize("payload", [None, {"agent": "builtin"}])
+    async def test_a_list_that_cannot_be_read_is_a_503_and_writes_nothing(
+        self, agents: FakeRoster, payload: dict[str, Any] | None
+    ) -> None:
+        agents.status = 503
+        if payload is None:
+            response = await routes._handle_get_settings(_request("GET"))
+        else:
+            response = await routes._handle_put_settings(_request("PUT", payload))
+        assert response.status == 503
+        assert _json_of(response)["code"] == "agents_unavailable"
+        assert not _settings_file().exists()
 
-        monkeypatch.setattr(settings, "read_bytes_nofollow", _spy)
-        assert settings.installed_agents() == ["a"]
-        assert opened == ["a.json"]
-
-    def test_the_number_of_configs_read_is_capped(self, agents: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(settings, "AGENT_CONFIGS_MAX", 2)
-        for name in ("a", "b", "c"):
-            _install(agents, f"{name}.json", name)
-        assert settings.installed_agents() == ["a", "b"]
-
-    def test_no_folder_is_no_agent(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(settings, "agents_dir", lambda: tmp_path / "missing")
-        assert settings.installed_agents() == []
-        assert not settings.agent_installed("my-writer")
-
-    @pytest.mark.parametrize("name", ["", "*", "../my-writer", "a/b", "[ab]"])
-    def test_a_name_that_is_not_an_agent_name_is_never_installed(self, agents: Path, name: str) -> None:
-        _install(agents, "a.json", "a")
-        assert not settings.agent_installed(name)
+    async def test_an_older_host_offers_no_choice(self, agents: FakeRoster, app_ctx: FakeCtx) -> None:
+        agents.install("my-writer")
+        settings.write_settings("custom", "my-writer")
+        app_ctx.sdk_level = _host.AGENT_CHOICE_SDK_LEVEL - 1
+        body = _json_of(await routes._handle_get_settings(_request("GET")))
+        assert body["agent_choice"] is False
+        assert body["installed_agents"] == [] and body["effective_agent"] == ""
+        assert agents.calls == 0
 
 
 # ── the routes ──────────────────────────────────────────────────────────────
@@ -203,7 +175,7 @@ class TestInstalledAgents:
 
 @pytest.mark.asyncio
 class TestSettingsRoutes:
-    async def test_get_answers_the_builtin_agent_by_default(self, agents: Path) -> None:
+    async def test_get_answers_the_builtin_agent_by_default(self, agents: FakeRoster) -> None:
         response = await routes._handle_get_settings(_request("GET"))
         assert _json_of(response) == {
             "agent": "builtin",
@@ -211,16 +183,17 @@ class TestSettingsRoutes:
             "custom_agent_installed": False,
             "effective_agent": "",
             "installed_agents": [],
+            "agent_choice": True,
         }
 
-    async def test_get_lists_the_installed_agents(self, agents: Path) -> None:
-        _install(agents, "b.json", "beta")
-        _install(agents, "a.json", "alpha")
+    async def test_get_lists_the_installed_agents(self, agents: FakeRoster) -> None:
+        agents.install("beta")
+        agents.install("alpha")
         body = _json_of(await routes._handle_get_settings(_request("GET")))
         assert body["installed_agents"] == ["alpha", "beta"]
 
-    async def test_a_chosen_installed_agent_is_the_effective_one(self, agents: Path) -> None:
-        _install(agents, "my-writer.json", "my-writer")
+    async def test_a_chosen_installed_agent_is_the_effective_one(self, agents: FakeRoster) -> None:
+        agents.install("my-writer")
         response = await routes._handle_put_settings(
             _request("PUT", {"agent": "custom", "custom_agent": " my-writer "})
         )
@@ -232,9 +205,9 @@ class TestSettingsRoutes:
 
     @pytest.mark.parametrize("mode", ["custom", "builtin"])
     async def test_an_agent_that_is_not_installed_is_refused_and_writes_nothing(
-        self, agents: Path, mode: str
+        self, agents: FakeRoster, mode: str
     ) -> None:
-        _install(agents, "other.json", "other")
+        agents.install("other")
         response = await routes._handle_put_settings(
             _request("PUT", {"agent": mode, "custom_agent": "my-writer"})
         )
@@ -242,34 +215,34 @@ class TestSettingsRoutes:
         assert _json_of(response)["code"] == "agent_not_installed"
         assert not _settings_file().exists()
 
-    async def test_custom_with_a_saved_name_that_is_gone_is_refused(self, agents: Path) -> None:
-        config = _install(agents, "my-writer.json", "my-writer")
+    async def test_custom_with_a_saved_name_that_is_gone_is_refused(self, agents: FakeRoster) -> None:
+        agents.install("my-writer")
         await routes._handle_put_settings(_request("PUT", {"agent": "custom", "custom_agent": "my-writer"}))
         await routes._handle_put_settings(_request("PUT", {"agent": "builtin"}))
-        config.unlink()
+        agents.remove("my-writer")
         response = await routes._handle_put_settings(_request("PUT", {"agent": "custom"}))
         assert response.status == 400 and _json_of(response)["code"] == "agent_not_installed"
         assert settings.read_settings()["agent"] == "builtin"
 
-    async def test_a_saved_agent_removed_later_falls_back(self, agents: Path) -> None:
-        config = _install(agents, "my-writer.json", "my-writer")
+    async def test_a_saved_agent_removed_later_falls_back(self, agents: FakeRoster) -> None:
+        agents.install("my-writer")
         await routes._handle_put_settings(_request("PUT", {"agent": "custom", "custom_agent": "my-writer"}))
-        config.unlink()
+        agents.remove("my-writer")
         body = _json_of(await routes._handle_get_settings(_request("GET")))
         assert body["agent"] == "custom" and body["custom_agent"] == "my-writer"
         assert body["custom_agent_installed"] is False and body["effective_agent"] == ""
         assert body["installed_agents"] == []
 
-    async def test_builtin_is_still_saved_after_the_agent_is_gone(self, agents: Path) -> None:
-        config = _install(agents, "my-writer.json", "my-writer")
+    async def test_builtin_is_still_saved_after_the_agent_is_gone(self, agents: FakeRoster) -> None:
+        agents.install("my-writer")
         await routes._handle_put_settings(_request("PUT", {"agent": "custom", "custom_agent": "my-writer"}))
-        config.unlink()
+        agents.remove("my-writer")
         response = await routes._handle_put_settings(_request("PUT", {"agent": "builtin"}))
         assert response.status == 200
         assert _json_of(response)["agent"] == "builtin"
 
-    async def test_builtin_keeps_the_name_and_opens_no_agent(self, agents: Path) -> None:
-        _install(agents, "my-writer.json", "my-writer")
+    async def test_builtin_keeps_the_name_and_opens_no_agent(self, agents: FakeRoster) -> None:
+        agents.install("my-writer")
         await routes._handle_put_settings(_request("PUT", {"agent": "custom", "custom_agent": "my-writer"}))
         body = _json_of(await routes._handle_put_settings(_request("PUT", {"agent": "builtin"})))
         assert body["custom_agent"] == "my-writer" and body["effective_agent"] == ""
@@ -288,14 +261,14 @@ class TestSettingsRoutes:
         ],
     )
     async def test_a_bad_request_is_a_400_and_writes_nothing(
-        self, agents: Path, payload: dict[str, Any], code: str
+        self, agents: FakeRoster, payload: dict[str, Any], code: str
     ) -> None:
         response = await routes._handle_put_settings(_request("PUT", payload))
         assert response.status == 400
         assert _json_of(response)["code"] == code
         assert not _settings_file().exists()
 
-    async def test_an_unwritable_file_is_a_500(self, agents: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_an_unwritable_file_is_a_500(self, agents: FakeRoster, monkeypatch: pytest.MonkeyPatch) -> None:
         def _refuse(*_args: Any, **_kwargs: Any) -> None:
             raise PermissionError("read-only")
 

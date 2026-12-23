@@ -25,6 +25,12 @@ vi.mock('../src/api', async (importOriginal) => ({
   },
 }))
 
+const hoisted = vi.hoisted(() => ({ hasEmbed: false }))
+vi.mock('../src/hostSdk', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/hostSdk')>()),
+  get ChatEmbed() { return hoisted.hasEmbed ? () => null : undefined },
+}))
+
 const mocked = vi.mocked(papyrusApi as unknown as Record<string, ReturnType<typeof vi.fn>>)
 
 function settings(over: Partial<PapyrusSettings> = {}): PapyrusSettings {
@@ -34,6 +40,7 @@ function settings(over: Partial<PapyrusSettings> = {}): PapyrusSettings {
     custom_agent_installed: false,
     effective_agent: '',
     installed_agents: [],
+    agent_choice: true,
     ...over,
   }
 }
@@ -51,6 +58,7 @@ const optionTexts = async () =>
 
 beforeEach(() => {
   for (const fn of Object.values(mocked)) fn.mockReset()
+  hoisted.hasEmbed = false
 })
 
 describe('PapyrusAgentCard', () => {
@@ -130,6 +138,31 @@ describe('PapyrusAgentCard', () => {
     await waitFor(() => expect(onError).toHaveBeenCalledWith('that agent is not installed on this computer'))
     await waitFor(async () => expect(await dropdown()).toHaveValue(BUILTIN_OPTION))
     await waitFor(() => expect(mocked.getSettings.mock.calls.length).toBeGreaterThan(loadsBefore))
+  })
+
+  it('says a paper with a chat keeps its agent, where the chat is a panel', async () => {
+    hoisted.hasEmbed = true
+    mount(settings({
+      agent: 'custom', custom_agent: 'my-writer', custom_agent_installed: true,
+      effective_agent: 'my-writer', installed_agents: ['my-writer'],
+    }))
+    expect(await screen.findByTestId('papyrus-agent-new-chats')).toHaveTextContent(
+      'New paper chats use this choice; a paper that already has a chat keeps that chat’s agent.',
+    )
+    expect(screen.queryByTestId('papyrus-agent-status')).toBeNull()
+  })
+
+  it('offers only the built-in agent on a Kiro Crew that cannot open another', async () => {
+    hoisted.hasEmbed = true
+    mount(settings({ agent: 'custom', custom_agent: 'my-writer', agent_choice: false }))
+    expect(await screen.findByTestId('papyrus-agent-hint')).toHaveTextContent(
+      'Update Kiro Crew to choose another agent; this version always opens the built-in one.',
+    )
+    expect(await dropdown()).toBeDisabled()
+    expect(await dropdown()).toHaveValue(BUILTIN_OPTION)
+    expect(await optionTexts()).toEqual(['Built-in (Papyrus skills)'])
+    expect(screen.queryByTestId('papyrus-agent-status')).toBeNull()
+    expect(screen.queryByTestId('papyrus-agent-new-chats')).toBeNull()
   })
 
   it('is on the paper list', async () => {

@@ -213,6 +213,7 @@ export default function PapyrusPage() {
   const [slotKey, setSlotKey] = useState<string | null>(null)
   const [slotCreating, setSlotCreating] = useState(false)
   const [contextError, setContextError] = useState<string | null>(null)
+  const [agentNotice, setAgentNotice] = useState<string | null>(null)
   const [error, setError] = useState('')
   // The file whose on-disk copy diverged from an unsaved buffer (a co-author edit
   // arriving while the user was typing). Blocks saves until reconciled — see
@@ -926,6 +927,7 @@ export default function PapyrusPage() {
   useEffect(() => {
     setSlotKey(null)
     setContextError(null)
+    setAgentNotice(null)
   }, [project])
 
   /** Open, or reopen, the paper's chat. A chat with no message yet gets the
@@ -941,11 +943,12 @@ export default function PapyrusPage() {
     const paper = project
     setSlotCreating(true)
     try {
-      const { key, empty } = await papyrusApi.agentChat(paper)
+      const { key, empty, agent, agent_fallback: unused } = await papyrusApi.agentChat(paper)
       if (projectRef.current !== paper) return
+      setAgentNotice(unused ? i18nT('apps.papyrus.workspace.agent_not_used', { name: unused }) : null)
       if (empty) {
         try {
-          await papyrusApi.agentContext(key, companionContext(false))
+          await papyrusApi.agentContext(key, companionContext(Boolean(agent)))
           setContextError(null)
         } catch {
           setContextError(i18nT('apps.papyrus.workspace.context_not_attached'))
@@ -1558,6 +1561,12 @@ export default function PapyrusPage() {
               message={contextError}
               title={i18nT('apps.papyrus.workspace.context_notice_title')}
               onDismiss={() => setContextError(null)}
+            />
+            <ErrorNotice
+              className="m-2 animate-rise"
+              message={agentNotice}
+              title={i18nT('apps.papyrus.workspace.agent_notice_title')}
+              onDismiss={() => setAgentNotice(null)}
             />
             <div className="flex-1 min-h-0 flex flex-col">
               {slotKey ? (

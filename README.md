@@ -182,10 +182,13 @@ that and shows its name under **Compiler**.
 - **Which agent opens beside your paper:** the **Papyrus agent** card at the
   bottom of the paper list. **Built-in (Papyrus skills)**, the default, uses your
   default agent with the writing skills Papyrus ships. The other choices in the
-  list are the kiro agents installed in `~/.kiro/agents/`; each brings its own
-  prompt and skills. Only installed agents can be chosen. If the agent you chose
-  is removed later, the card says so and the built-in agent opens instead. The
-  choice is saved in `…/apps/papyrus/data/settings.json`.
+  list are the agents Kiro Crew's own agent picker offers, Bots aside; each
+  brings its own prompt and skills. Your choice applies when a paper's chat is
+  created: a paper that already has a chat keeps that chat's agent. If the agent
+  you chose is removed or Kiro Crew does not allow it, the built-in agent opens
+  instead and Papyrus says so. Choosing an agent needs Kiro Crew 0.15.0 or later;
+  an older one always opens the built-in agent. The choice is saved in
+  `…/apps/papyrus/data/settings.json`.
 - **Who can use it:** only the person who set up this Kiro Crew. If someone
   shared their Kiro Crew with you, Papyrus refuses every request from you.
 - **Turn it off:** **Apps → Library**, open the **⋯** menu on Papyrus, choose

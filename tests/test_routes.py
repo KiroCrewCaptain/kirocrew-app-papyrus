@@ -34,8 +34,8 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
-from backend import _host, gitops, latex, routes, store, tectonic
-from fakehost import FakeCtx
+from backend import _host, gitops, latex, routes, settings, store, tectonic
+from fakehost import FakeCtx, FakeRoster
 from helpers import async_wait_until, await_until
 
 
@@ -1966,6 +1966,7 @@ class _FakeChatSlots:
         self.titles: dict[str, str] = {}
         self.roles: dict[str, list[str]] = {}
         self.refuse = False
+        self.refused_agents: set[str] = set()
 
     def get(self, state: Any, key: str) -> Any:
         return self.live.get(key)
@@ -1973,15 +1974,15 @@ class _FakeChatSlots:
     async def restore(self, state: Any, key: str, *, adopt_closed: bool) -> Any:
         assert adopt_closed is True
         if key in self.saved:
-            self.live[key] = SimpleNamespace(key=key)
+            self.live[key] = SimpleNamespace(key=key, agent="")
         return self.live.get(key)
 
-    async def open(self, state: Any, key: str) -> tuple[Any, bool]:
-        if self.refuse:
+    async def open(self, state: Any, key: str, *, agent: str = "") -> tuple[Any, bool]:
+        if self.refuse or agent in self.refused_agents:
             raise PermissionError("not yours")
         if key in self.live:
             return self.live[key], False
-        self.live[key] = SimpleNamespace(key=key)
+        self.live[key] = SimpleNamespace(key=key, agent=agent)
         return self.live[key], True
 
     def set_title(self, state: Any, slot: Any, title: str, *, only_untitled: bool = False) -> bool:
@@ -1992,7 +1993,21 @@ class _FakeChatSlots:
     def status(self, state: Any, key: str) -> dict[str, Any] | None:
         if key not in self.live:
             return None
-        return {"key": key, "running": False, "roles": list(self.roles.get(key, []))}
+        return {
+            "key": key,
+            "running": False,
+            "agent": self.live[key].agent,
+            "roles": list(self.roles.get(key, [])),
+        }
+
+
+class _OldChatSlots(_FakeChatSlots):
+    """``ctx.chat_slots`` below App Kit level 24: no ``agent`` on ``open``, no ``status``."""
+
+    status = None  # type: ignore[assignment]
+
+    async def open(self, state: Any, key: str) -> tuple[Any, bool]:  # type: ignore[override]
+        return await super().open(state, key)
 
 
 def _agent_request(name: str) -> web.Request:
@@ -2054,3 +2069,86 @@ class TestAgentChat:
         with pytest.raises(web.HTTPNotFound):
             await routes._handle_agent_chat(_agent_request("absent"))
         assert slots.live == {}
+
+
+@pytest.mark.asyncio
+class TestAgentChatOnTheChosenAgent:
+    """The settings' agent applies when a paper's chat is created, never to one that exists."""
+
+    KEY = "papyrus-my-paper"
+
+    @pytest.fixture()
+    def roster(self, app_ctx: FakeCtx) -> FakeRoster:
+        roster = FakeRoster()
+        roster.install("my-writer")
+        app_ctx.sdk_level = _host.AGENT_CHOICE_SDK_LEVEL
+        app_ctx.agent_roster = roster  # type: ignore[attr-defined]
+        settings.write_settings("custom", "my-writer")
+        return roster
+
+    @pytest.fixture()
+    def slots(self, app_ctx: FakeCtx) -> _FakeChatSlots:
+        slots = _FakeChatSlots()
+        app_ctx.chat_slots = slots  # type: ignore[attr-defined]
+        return slots
+
+    async def _open(self) -> dict[str, Any]:
+        response = await routes._handle_agent_chat(_agent_request("my-paper"))
+        assert response.status == 200
+        return _json_of(response)
+
+    async def test_a_new_chat_gets_the_chosen_agent(
+        self, roster: FakeRoster, slots: _FakeChatSlots, project: Path
+    ) -> None:
+        assert await self._open() == {
+            "key": self.KEY, "created": True, "empty": True, "agent": "my-writer",
+        }
+        assert slots.live[self.KEY].agent == "my-writer"
+        # Still empty when it is opened again: the page needs the agent for the context.
+        assert await self._open() == {
+            "key": self.KEY, "created": False, "empty": True, "agent": "my-writer",
+        }
+
+    @pytest.mark.parametrize("closed", [False, True])
+    async def test_an_existing_chat_keeps_its_own_agent(
+        self, roster: FakeRoster, slots: _FakeChatSlots, project: Path, closed: bool
+    ) -> None:
+        if closed:
+            slots.saved.add(self.KEY)
+        else:
+            slots.live[self.KEY] = SimpleNamespace(key=self.KEY, agent="")
+        slots.roles[self.KEY] = ["user", "assistant"]
+        assert await self._open() == {"key": self.KEY, "created": False, "empty": False}
+        assert slots.live[self.KEY].agent == ""
+
+    async def test_the_builtin_choice_names_no_agent(
+        self, roster: FakeRoster, slots: _FakeChatSlots, project: Path
+    ) -> None:
+        settings.write_settings("builtin", None)
+        assert await self._open() == {"key": self.KEY, "created": True, "empty": True}
+        assert slots.live[self.KEY].agent == ""
+
+    @pytest.mark.parametrize("why", ["refused", "gone", "list unreadable"])
+    async def test_an_agent_that_cannot_be_used_falls_back_and_says_so(
+        self, roster: FakeRoster, slots: _FakeChatSlots, project: Path, why: str
+    ) -> None:
+        if why == "refused":
+            slots.refused_agents.add("my-writer")
+        elif why == "gone":
+            roster.remove("my-writer")
+        else:
+            roster.status = 503
+        assert await self._open() == {
+            "key": self.KEY, "created": True, "empty": True, "agent_fallback": "my-writer",
+        }
+        assert slots.live[self.KEY].agent == ""
+
+    async def test_an_older_host_opens_the_default_agent(
+        self, roster: FakeRoster, app_ctx: FakeCtx, project: Path
+    ) -> None:
+        app_ctx.sdk_level = 20
+        slots = _OldChatSlots()
+        app_ctx.chat_slots = slots  # type: ignore[attr-defined]
+        assert await self._open() == {"key": self.KEY, "created": True, "empty": True}
+        assert await self._open() == {"key": self.KEY, "created": False, "empty": False}
+        assert slots.live[self.KEY].agent == "" and roster.calls == 0

@@ -100,6 +100,8 @@
         "commit_message_prompt": "このコミットについて説明してください。ペーパー内のすべての変更をステージングします。",
         "compile": "コンパイル",
         "compiling": "コンパイル中…",
+        "agent_notice_title": "組み込みのエージェントで開きました",
+        "agent_not_used": "このチャットではエージェント「{{name}}」を使用できませんでした。",
         "context_not_attached": "次のメッセージでペーパーに言及すると、共著者が参照できます。 言及したら、この通知は閉じてかまいません。",
         "context_notice_title": "このペーパーを共著者に共有できませんでした",
         "cursor_position": "行 {{line}}、列 {{column}}",
@@ -118,6 +120,17 @@
         "session_title": "Papyrus: {{name}}",
         "warning_count_other": "{{count}} 個の警告",
         "word_count_other": "{{count}} 個の単語"
+      },
+      "settings": {
+        "papyrus_agent": "Papyrus エージェント",
+        "papyrus_agent_tip": "ペーパーの横に開くエージェントです。「組み込み」は、既定のエージェントに Papyrus の執筆スキルを加えて使います。ほかの選択肢はこのコンピューターにインストールされているエージェントで、それぞれ独自のプロンプトとスキルを持ちます。",
+        "builtin": "組み込み（Papyrus スキル）",
+        "agent_missing_option": "{{name}}（未インストール）",
+        "no_agents": "このコンピューターにはほかのエージェントがインストールされていません。~/.kiro/agents/ に追加したエージェントがこのリストに表示されます。",
+        "uses_agent": "ペーパーの横にエージェント「{{name}}」が開きます。",
+        "agent_not_installed": "エージェント「{{name}}」はこのコンピューターにインストールされていないため、ペーパーの横には組み込みのエージェントが開きます。",
+        "new_chats_only": "この選択は新しいペーパーチャットに適用され、すでにチャットがあるペーパーではそのチャットのエージェントが維持されます。",
+        "choice_needs_update": "別のエージェントを選ぶには Kiro Crew を更新してください。このバージョンでは常に組み込みのエージェントが開きます。"
       }
     }
   },
