@@ -34,9 +34,11 @@ fails, the compiler install fails with its reason), never run without it, and
 from __future__ import annotations
 
 import importlib
+import json
 import logging
 import os
 import threading
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Mapping
@@ -56,6 +58,12 @@ SDK = "kiro_crew.apps.backend_sdk"
 #: Level 21 added ``hide_data_home_secrets`` on the spawn names, which the
 #: compiler needs; every other name used here is older.
 HOST_SDK_LEVEL = 21
+
+#: The App Kit seam level from which a person can choose the agent a paper's chat
+#: opens on: the gateway's own agent list for an app's route (``ctx.agent_roster``,
+#: level 26). ``ctx.chat_slots.open`` takes ``agent`` from level 24, so a host with
+#: the list also has that. Below it every chat opens on the default agent.
+AGENT_CHOICE_SDK_LEVEL = 26
 
 #: Shown when the gateway lacks the sandboxed spawn. Names the cause and what the
 #: operator can do, without an internal module path.
@@ -228,6 +236,45 @@ def sdk_level(ctx: Any) -> int:
     """The seam level the gateway reports; 0 for a gateway that predates the field."""
     level = getattr(ctx, "sdk_level", 0)
     return level if isinstance(level, int) and not isinstance(level, bool) else 0
+
+
+# ── the agents a person can choose ──────────────────────────────────────────
+
+
+def agent_choice_available() -> bool:
+    """Whether this gateway lists its agents to an app and opens a chat on a named one."""
+    ctx = bound()
+    return sdk_level(ctx) >= AGENT_CHOICE_SDK_LEVEL and callable(getattr(ctx, "agent_roster", None))
+
+
+async def agent_names(request: Any) -> list[str] | None:
+    """The agent templates the dashboard's own agent picker offers, by name.
+
+    ``[]`` on a gateway without the list, ``None`` when it could not be read. Bots
+    are left out: the gateway never runs an app's chat as one. So is an agent only a
+    markdown file declares, which some harnesses do not start. Only names are kept.
+    """
+    if not agent_choice_available():
+        return []
+    try:
+        response = await bound().agent_roster(request)  # type: ignore[union-attr]
+        if response.status != 200:
+            return None
+        body = bytes(response.body or b"")
+        # The gateway compresses a long list for a browser that accepts it.
+        if response.headers.get("Content-Encoding") == "gzip":
+            body = zlib.decompress(body, 31)
+        rows = json.loads(body)["agents"]
+        return [
+            row["name"]
+            for row in rows
+            if row.get("selection_kind") == "template"
+            and not row.get("markdown_only")
+            and isinstance(row["name"], str)
+        ]
+    except Exception:  # noqa: BLE001 - no list is an answer; the chat still opens
+        logger.warning("papyrus: the agent list could not be read", exc_info=True)
+        return None
 
 
 # ── owner gate ──────────────────────────────────────────────────────────────

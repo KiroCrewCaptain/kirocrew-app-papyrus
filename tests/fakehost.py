@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
 import hashlib
+import json
 import os
 import stat
 import subprocess
@@ -460,6 +462,38 @@ class FakeHealth:
 
 
 OWNER = "U-OWNER"
+
+
+@dataclass
+class FakeRoster:
+    """The host's ``ctx.agent_roster`` (App Kit level 26): ``GET /api/agents/catalog``.
+
+    ``rows`` are the answer's rows; ``status`` is its status; ``compress`` sends the
+    body the way the host sends a long one to a browser that accepts gzip.
+    """
+
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    status: int = 200
+    compress: bool = False
+    calls: int = 0
+
+    def install(self, name: Any, **over: Any) -> None:
+        self.rows.append({"name": name, "selection_kind": "template", "markdown_only": False, **over})
+
+    def remove(self, name: str) -> None:
+        self.rows = [row for row in self.rows if row["name"] != name]
+
+    async def __call__(self, request: web.Request) -> web.Response:
+        assert isinstance(request, web.Request)
+        self.calls += 1
+        body = json.dumps({"agents": self.rows, "default_agent": "kirocrew"}).encode()
+        headers = {"Content-Encoding": "gzip"} if self.compress else {}
+        return web.Response(
+            body=gzip.compress(body) if self.compress else body,
+            status=self.status,
+            headers=headers,
+            content_type="application/json",
+        )
 
 
 @dataclass

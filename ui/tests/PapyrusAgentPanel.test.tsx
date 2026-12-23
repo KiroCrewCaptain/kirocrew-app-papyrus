@@ -136,6 +136,31 @@ describe('Papyrus agent panel', () => {
     expect(api.agentContext.mock.calls[0][1]).toContain(`Papyrus paper "${PROJECT}"`)
   })
 
+  it('hands a chat on the chosen agent the paper, without the built-in skills', async () => {
+    localStorage.setItem(CHAT_OPEN_KEY, '1')
+    api.agentChat.mockResolvedValue({ key: 'papyrus-thesis', created: true, empty: true, agent: 'my-writer' })
+    openWorkspace()
+    await screen.findByTestId('chat-embed')
+    expect(api.agentContext.mock.calls[0][1]).toContain(`Papyrus paper "${PROJECT}"`)
+    expect(api.agentContext.mock.calls[0][1]).not.toContain('`papyrus-writing`')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('says when the chosen agent could not be used, and still opens the chat', async () => {
+    localStorage.setItem(CHAT_OPEN_KEY, '1')
+    api.agentChat.mockResolvedValue({
+      key: 'papyrus-thesis', created: true, empty: true, agent_fallback: 'my-writer',
+    })
+    const user = openWorkspace()
+    expect(await screen.findByTestId('chat-embed')).toHaveTextContent('papyrus-thesis')
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The agent “my-writer” could not be used for this chat.',
+    )
+    expect(api.agentContext.mock.calls[0][1]).toContain('`papyrus-writing`')
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
   it('closes from the panel and stays closed', async () => {
     localStorage.setItem(CHAT_OPEN_KEY, '1')
     const user = openWorkspace()

@@ -100,6 +100,8 @@
         "commit_message_prompt": "이 커밋을 설명하세요. 논문의 모든 변경 사항을 스테이징합니다.",
         "compile": "컴파일",
         "compiling": "컴파일 중…",
+        "agent_notice_title": "기본 제공 에이전트로 열림",
+        "agent_not_used": "이 채팅에 ‘{{name}}’ 에이전트를 사용할 수 없었습니다.",
         "context_not_attached": "다음 메시지에서 논문을 언급하면 공동 저자가 볼 수 있습니다. 언급한 뒤에는 이 알림을 닫아도 됩니다.",
         "context_notice_title": "이 논문을 공동 저자와 공유할 수 없었습니다",
         "cursor_position": "{{line}}행, {{column}}열",
@@ -118,6 +120,17 @@
         "session_title": "Papyrus: {{name}}",
         "warning_count_other": "경고 {{count}}개",
         "word_count_other": "단어 {{count}}개"
+      },
+      "settings": {
+        "papyrus_agent": "Papyrus 에이전트",
+        "papyrus_agent_tip": "논문 옆에 열리는 에이전트입니다. 기본 제공은 기본 에이전트에 Papyrus 글쓰기 스킬을 더해 사용합니다. 다른 선택 항목은 이 컴퓨터에 설치된 에이전트이며, 각각 고유한 프롬프트와 스킬을 가지고 있습니다.",
+        "builtin": "기본 제공(Papyrus 스킬)",
+        "agent_missing_option": "{{name}}(설치되지 않음)",
+        "no_agents": "이 컴퓨터에 설치된 다른 에이전트가 없습니다. ~/.kiro/agents/에 추가한 에이전트가 이 목록에 표시됩니다.",
+        "uses_agent": "논문 옆에 ‘{{name}}’ 에이전트가 열립니다.",
+        "agent_not_installed": "‘{{name}}’ 에이전트가 이 컴퓨터에 설치되어 있지 않아 논문 옆에 기본 제공 에이전트가 열립니다.",
+        "new_chats_only": "이 선택은 새 논문 채팅에 적용되며, 이미 채팅이 있는 논문은 그 채팅의 에이전트를 유지합니다.",
+        "choice_needs_update": "다른 에이전트를 선택하려면 Kiro Crew를 업데이트하세요. 이 버전은 항상 기본 제공 에이전트를 엽니다."
       }
     }
   },

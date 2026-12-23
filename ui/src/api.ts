@@ -153,6 +153,26 @@ export interface Health {
   managed: ManagedCompiler
 }
 
+/** Which agent opens beside a paper: the built-in one with this app's
+ *  skills, or one of the agents installed on this computer (`custom_agent`). */
+export type AgentMode = 'builtin' | 'custom'
+
+/** `GET /settings`: the saved choice, and the agent the button will really open. */
+export interface PapyrusSettings {
+  agent: AgentMode
+  /** The saved agent name, kept while the built-in agent is chosen; '' for none. */
+  custom_agent: string
+  /** Whether Kiro Crew's own agent list has `custom_agent`. */
+  custom_agent_installed: boolean
+  /** The agent the button opens: `custom_agent` only when it is chosen AND
+   *  installed, otherwise '' (the built-in agent). */
+  effective_agent: string
+  /** The agents installed on this computer, the only names `PUT` accepts. */
+  installed_agents: string[]
+  /** False on a Kiro Crew that cannot open a chosen agent: the built-in one always opens. */
+  agent_choice: boolean
+}
+
 /** Thrown by every call below, carrying the server's own message when it sent one. */
 export class PapyrusApiError extends Error {
   status: number
@@ -284,6 +304,14 @@ export const papyrusApi = {
    */
   provisionCompiler: () => send<{ ok: boolean; state: string }>('POST', '/compiler/provision', {}),
 
+  getSettings: () => get<PapyrusSettings>('/settings'),
+  /** Save the choice. Leave `customAgent` out to keep the saved name. */
+  setPapyrusAgent: (mode: AgentMode, customAgent?: string) =>
+    send<PapyrusSettings>('PUT', '/settings', {
+      agent: mode,
+      ...(customAgent === undefined ? {} : { custom_agent: customAgent }),
+    }),
+
   listProjects: () => get<{ projects: Project[] }>('/projects'),
   createProject: (name: string) => send<{ name: string; main_file: string }>('POST', '/projects', { name }),
   cloneProject: (url: string, name?: string) =>
@@ -319,9 +347,13 @@ export const papyrusApi = {
     send<{ ok: boolean; output: string; stashed: boolean }>('POST', '/git/pull', { name }),
 
   /** Open, or reopen, the paper's own agent chat; `created` is true for a new
-   *  one, `empty` while it holds no message the person sent. */
+   *  one, `empty` while it holds no message the person sent. `agent` is the chosen
+   *  agent an empty chat runs on; `agent_fallback` is the chosen one a new chat
+   *  could not use, so it opened on the built-in agent. */
   agentChat: (name: string) =>
-    send<{ key: string; created: boolean; empty: boolean }>('POST', '/agent-chat', { name }),
+    send<{ key: string; created: boolean; empty: boolean; agent?: string; agent_fallback?: string }>(
+      'POST', '/agent-chat', { name },
+    ),
 
   /**
    * Hand the agent chat the paper's context silently, as the built-in did: the

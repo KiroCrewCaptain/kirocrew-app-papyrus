@@ -145,6 +145,12 @@ var papyrusApi = {
 	* the ~10-22MB transfer on this request.
 	*/
 	provisionCompiler: () => send("POST", "/compiler/provision", {}),
+	getSettings: () => get("/settings"),
+	/** Save the choice. Leave `customAgent` out to keep the saved name. */
+	setPapyrusAgent: (mode, customAgent) => send("PUT", "/settings", {
+		agent: mode,
+		...customAgent === void 0 ? {} : { custom_agent: customAgent }
+	}),
 	listProjects: () => get("/projects"),
 	createProject: (name) => send("POST", "/projects", { name }),
 	cloneProject: (url, name) => send("POST", "/projects/clone", {
@@ -196,7 +202,9 @@ var papyrusApi = {
 	gitPush: (name) => send("POST", "/git/push", { name }),
 	gitPull: (name) => send("POST", "/git/pull", { name }),
 	/** Open, or reopen, the paper's own agent chat; `created` is true for a new
-	*  one, `empty` while it holds no message the person sent. */
+	*  one, `empty` while it holds no message the person sent. `agent` is the chosen
+	*  agent an empty chat runs on; `agent_fallback` is the chosen one a new chat
+	*  could not use, so it opened on the built-in agent. */
 	agentChat: (name) => send("POST", "/agent-chat", { name }),
 	/**
 	* Hand the agent chat the paper's context silently, as the built-in did: the
@@ -246,7 +254,7 @@ var papyrusApi = {
 */
 var CATALOGS = {
 	bn: {
-		apps: /* @__PURE__ */ JSON.parse("{\"papyrus\":{\"coAuthor\":{\"agent_panel\":\"Papyrus এজেন্ট\",\"close_co_author_panel\":\"সহ-লেখক প্যানেল বন্ধ করুন\",\"close_panel\":\"প্যানেল বন্ধ করুন — সেশন খোলা থাকবে\",\"co_author\":\"সহ-লেখক\",\"co_author_chat\":\"সহ-লেখক চ্যাট\",\"no_co_author_session_for_this_paper_yet\":\"এই পেপারের জন্য এখনও কোনও সহ-লেখক সেশন নেই।\",\"open_in_chat_page\":\"চ্যাট পৃষ্ঠায় খুলুন\",\"start_a_session\":\"একটি সেশন শুরু করুন\",\"starting_session\":\"সেশন শুরু হচ্ছে…\"},\"diagnostics\":{\"jump_to_line\":\"{{line}} নম্বর লাইনে যান\",\"line_short\":\"লা{{line}}\",\"no_messages\":\"কম্পাইলার কিছুই জানায়নি।\",\"typesetting_hints_one\":\"{{count}}টি টাইপসেটিং পরামর্শ\",\"typesetting_hints_other\":\"{{count}}টি টাইপসেটিং পরামর্শ\"},\"fileTree\":{\"delete_file\":\"{{file}} মুছুন\",\"files\":\"ফাইল\",\"main\":\"মূল\",\"new_file\":\"নতুন ফাইল\",\"no_source_files\":\"কোনও সোর্স ফাইল নেই।\"},\"manifest\":{\"configuration_1\":\"অ্যাপ থেকে managed Tectonic install করুন অথবা tectonic বা pdflatex-কে PATH-এ রাখুন, তারপর paper তৈরি করুন বা আগে থেকে non-interactive Git credential সেট করা repository clone করুন।\",\"description\":\"লাইভ PDF প্রিভিউ আর একজন AI সহ-লেখক নিয়ে একটি LaTeX পেপার এডিটর। ভাগ করা প্যানের এডিটরে লেখো, pdflatex বা tectonic দিয়ে কম্পাইল করতে Cmd+S (Windows ও Linux-এ Ctrl+S) চাপো, আর নিজের সোর্সের পাশেই তৈরি হওয়া PDF পড়ো। কম্পাইলের ত্রুটিগুলো ক্লিক করার মতো একটি তালিকায় সাজানো হয়, যা সোজা সমস্যার লাইনে নিয়ে যায়। যেকোনো git রিমোট থেকে আগে থেকে থাকা কোনো পেপার ক্লোন করো, তারপর টুলবার থেকেই কমিট ও পুশ করো। সহ-লেখক প্যানেলটি পেপারের জন্য নির্দিষ্ট একটি সত্যিকারের Kiro Crew চ্যাট সেশন, তাই তুমি PDF আপডেট হতে দেখতে দেখতেই এজেন্ট তোমার LaTeX পড়তে ও সম্পাদনা করতে পারে।\",\"display_name\":\"Papyrus\",\"highlight_1\":\"পাশে লাইভ PDF প্রিভিউ নিয়ে ভাগ করা প্যানের LaTeX এডিটর\",\"highlight_2\":\"সেভ করলেই কম্পাইল (Cmd+S, বা Windows ও Linux-এ Ctrl+S) — pdflatex বা tectonic দিয়ে, সঙ্গে bibtex চক্রটিও চালিয়ে দেওয়া হয়\",\"highlight_3\":\"TeX ইনস্টল করা নেই? এক ক্লিকেই যাচাই করা একটি Tectonic কম্পাইলার Papyrus-এর নিজের ফোল্ডারে বসে যায়\",\"highlight_4\":\"কম্পাইলারের ত্রুটি ও সতর্কতা ক্লিক করার মতো একটি তালিকায় সাজানো হয়, যা সোজা সেই লাইনে নিয়ে যায়\",\"highlight_5\":\"পেপারের জন্য নির্দিষ্ট AI সহ-লেখক চ্যাট — তুমি যে LaTeX দেখছ সেটিই পড়ে ও সম্পাদনা করে\",\"highlight_6\":\"যেকোনো git রিমোট থেকে একটি পেপার ক্লোন করো, তারপর টুলবার থেকেই কমিট, পুল ও পুশ করো\",\"highlight_7\":\"কম্পাইলার কখনও shell escape দিয়ে চলে না, তাই ক্ষতিকর কোনো .tex ফাইল কমান্ড চালাতে পারে না\",\"page_label\":\"Papyrus\",\"use_case_1\":\"compiled PDF-এর পাশে LaTeX paper লিখুন, build error থেকে সরাসরি source-এ যান এবং paper-এ সীমাবদ্ধ agent-এর সঙ্গে কাজ করুন।\"},\"page\":{\"actions\":\"কাজ\",\"clone\":\"ক্লোন করুন\",\"clone_url\":\"রিপোজিটরি URL\",\"clone_url_placeholder\":\"একটি git URL থেকে ক্লোন করুন…\",\"cloning\":\"ক্লোন হচ্ছে…\",\"compiled_count_label\":\"কম্পাইল হয়েছে\",\"compiler\":\"কম্পাইলার\",\"compiler_tip\":\"{{productName}} চালানো মেশিনে পাওয়া LaTeX কম্পাইলার। Papyrus আগে pdflatex বেছে নেয়, না পেলে tectonic।\",\"create\":\"তৈরি করুন\",\"create_one_above_or_clone_an_existing_repository\":\"উপরে একটি তৈরি করুন, বা বিদ্যমান কোনও রিপোজিটরি ক্লোন করুন।\",\"delete_paper\":\"{{name}} মুছুন\",\"delete_paper_confirm\":\"“{{name}}” এবং এর সব ফাইল মুছে ফেলবেন? এটি আর ফেরানো যাবে না।\",\"delete\":\"মুছুন\",\"downloading_compiler_progress\":\"ডাউনলোড হচ্ছে… {{total}}-এর মধ্যে {{done}}\",\"install_compiler\":\"কম্পাইলার ইনস্টল করুন\",\"installing_compiler\":\"ইনস্টল করা হচ্ছে…\",\"invalid_project_name\":\"পেপারের নামই তার ফোল্ডারের নাম হয়, তাই এতে শুধু ছোট হাতের ল্যাটিন অক্ষর (a–z), অঙ্ক (0–9), বিন্দু, হাইফেন আর আন্ডারস্কোর থাকতে পারে। নাম কোনো অক্ষর বা অঙ্ক দিয়ে শুরু হতে হবে এবং সর্বোচ্চ 64টি অক্ষরের হতে পারে।\",\"invalid_project_name_char\":\"“{{char}}” পেপারের নামে ব্যবহার করা যায় না। ছোট হাতের a–z, 0–9, .\xA0-⁠\xA0_ ব্যবহার করো।\",\"invalid_project_name_letter\":\"“{{char}}” ({{script}}, {{code}}) পেপারের নামে ব্যবহার করা যায় না। ছোট হাতের a–z, 0–9, .\xA0-⁠\xA0_ ব্যবহার করো।\",\"last_edited\":\"সর্বশেষ সম্পাদনা\",\"latex_papers_with_a_live_pdf_preview\":\"লাইভ PDF প্রিভিউ সহ LaTeX পেপার\",\"new_paper_name\":\"নতুন পেপারের নাম\",\"new_paper_name_placeholder\":\"আপনার পেপারের নাম দিন…\",\"no_compiler_found_install_texlive_or_tectonic\":\"এই মেশিনে কোনও LaTeX কম্পাইলার পাওয়া যায়নি। কম্পাইল করতে TeX Live (pdflatex) বা tectonic ইনস্টল করুন।\",\"no_compiler_install_bundled_prompt\":\"এই মেশিনে কোনও LaTeX কম্পাইলার পাওয়া যায়নি। সঙ্গে দেওয়া Tectonic কম্পাইলার ইনস্টল করুন — একটিই যাচাই করা ডাউনলোড, যা Papyrus-এর নিজের ফোল্ডারেই থাকে।\",\"no_papers_yet\":\"এখনও কোনও পেপার নেই\",\"none_found\":\"কিছুই নেই\",\"paper\":\"পেপার\",\"paper_name\":\"পেপারের নাম\",\"papers\":\"পেপার\",\"papyrus\":\"Papyrus\",\"pdf\":\"PDF\",\"pdf_missing_status\":\"কম্পাইল হয়নি\",\"pdf_ready_status\":\"প্রস্তুত\",\"rename_config_refused\":\"নামটি সেভ হয়নি: Papyrus এই পেপারের সেটিংস বদলাতে পারছে না।\",\"rename_paper\":\"{{name}} এর নাম বদলাও\",\"rename_paper_replaced\":\"লিস্ট লোড হওয়ার পর এই পেপারটি বদলেছে। লিস্ট এখন হালনাগাদ; নামটি আবার সেভ করতে Enter চাপো।\",\"rename_title_rejected\":\"দেখা যায় এমন অক্ষর দিয়ে একটি নাম লেখো, অথবা আবার {{name}} দেখাতে ঘরটি খালি করো।\",\"resize_document_panel\":\"নথি প্যানেলের আকার বদলান\",\"start_a_paper\":\"একটি পেপার শুরু করুন\",\"start_a_paper_tip\":\"প্রমিত article টেমপ্লেট থেকে একটি খালি পেপার তৈরি করুন, বা কোনও git রিমোট থেকে ক্লোন করুন — .tex ফাইল আছে এমন যে কোনওটিই চলবে।\",\"verifying_compiler\":\"যাচাই করা হচ্ছে…\",\"your_papers\":\"আপনার পেপার\"},\"preview\":{\"compile_to_see_the_pdf\":\"PDF দেখতে কম্পাইল করুন।\",\"download_pdf\":\"PDF ডাউনলোড করুন\",\"pdf_preview\":\"PDF প্রিভিউ\"},\"workspace\":{\"co_author\":\"সহ-লেখক\",\"co_author_conflict\":\"সহ-লেখক এই ফাইলটি পরিবর্তন করেছেন\",\"co_author_conflict_discard\":\"আমার পরিবর্তন বাতিল করে আবার লোড করুন\",\"co_author_conflict_discard_button\":\"পরিবর্তন বাতিল করুন\",\"co_author_conflict_discard_confirm\":\"“{{file}}”-এ আপনার অসংরক্ষিত পরিবর্তন বাতিল করে সহ-লেখকের সংস্করণ লোড করা হবে। এটি আর ফেরানো যাবে না।\",\"co_author_conflict_discard_title\":\"অসংরক্ষিত পরিবর্তন বাতিল করবেন?\",\"commit_and_push\":\"কমিট ও পুশ করুন\",\"commit_message_prompt\":\"এই কমিটের বর্ণনা দিন। এতে গবেষণাপত্রের সব পরিবর্তন যুক্ত হবে।\",\"compile\":\"কম্পাইল করুন\",\"compiling\":\"কম্পাইল হচ্ছে…\",\"context_not_attached\":\"পরবর্তী মেসেজে পেপারটির উল্লেখ করো যাতে সহ-লেখক এটি দেখতে পারে। উল্লেখ করার পরে এই বিজ্ঞপ্তিটি বন্ধ করতে পারো।\",\"context_notice_title\":\"এই পেপারটি সহ-লেখকের সাথে শেয়ার করা যায়নি\",\"cursor_position\":\"লা. {{line}}, কল. {{column}}\",\"delete_file_confirm\":\"“{{file}}” মুছে ফেলবেন?\",\"download_pdf\":\"PDF ডাউনলোড করুন\",\"editing\":\"{{file}} সম্পাদনা করছেন\",\"editing_unsaved\":\"{{file}} সম্পাদনা করছেন — সংরক্ষিত হয়নি\",\"error_count_one\":\"{{count}}টি ত্রুটি\",\"error_count_other\":\"{{count}}টি ত্রুটি\",\"git_branch\":\"বর্তমান ব্রাঞ্চ\",\"log\":\"লগ\",\"main_document\":\"মূল নথি\",\"new_file_prompt\":\"নতুন ফাইলের নাম দিন, যেমন methods.tex\",\"papers\":\"পেপার\",\"pull\":\"পুল করুন\",\"save_and_compile_hint\":\"সংরক্ষণ করে কম্পাইল করতে Cmd+S (Windows ও Linux-এ Ctrl+S) চাপুন।\",\"session_title\":\"Papyrus: {{name}}\",\"warning_count_one\":\"{{count}}টি সতর্কতা\",\"warning_count_other\":\"{{count}}টি সতর্কতা\",\"word_count_one\":\"{{count}}টি শব্দ\",\"word_count_other\":\"{{count}}টি শব্দ\"}}}"),
+		apps: /* @__PURE__ */ JSON.parse("{\"papyrus\":{\"coAuthor\":{\"agent_panel\":\"Papyrus এজেন্ট\",\"close_co_author_panel\":\"সহ-লেখক প্যানেল বন্ধ করুন\",\"close_panel\":\"প্যানেল বন্ধ করুন — সেশন খোলা থাকবে\",\"co_author\":\"সহ-লেখক\",\"co_author_chat\":\"সহ-লেখক চ্যাট\",\"no_co_author_session_for_this_paper_yet\":\"এই পেপারের জন্য এখনও কোনও সহ-লেখক সেশন নেই।\",\"open_in_chat_page\":\"চ্যাট পৃষ্ঠায় খুলুন\",\"start_a_session\":\"একটি সেশন শুরু করুন\",\"starting_session\":\"সেশন শুরু হচ্ছে…\"},\"diagnostics\":{\"jump_to_line\":\"{{line}} নম্বর লাইনে যান\",\"line_short\":\"লা{{line}}\",\"no_messages\":\"কম্পাইলার কিছুই জানায়নি।\",\"typesetting_hints_one\":\"{{count}}টি টাইপসেটিং পরামর্শ\",\"typesetting_hints_other\":\"{{count}}টি টাইপসেটিং পরামর্শ\"},\"fileTree\":{\"delete_file\":\"{{file}} মুছুন\",\"files\":\"ফাইল\",\"main\":\"মূল\",\"new_file\":\"নতুন ফাইল\",\"no_source_files\":\"কোনও সোর্স ফাইল নেই।\"},\"manifest\":{\"configuration_1\":\"অ্যাপ থেকে managed Tectonic install করুন অথবা tectonic বা pdflatex-কে PATH-এ রাখুন, তারপর paper তৈরি করুন বা আগে থেকে non-interactive Git credential সেট করা repository clone করুন।\",\"description\":\"লাইভ PDF প্রিভিউ আর একজন AI সহ-লেখক নিয়ে একটি LaTeX পেপার এডিটর। ভাগ করা প্যানের এডিটরে লেখো, pdflatex বা tectonic দিয়ে কম্পাইল করতে Cmd+S (Windows ও Linux-এ Ctrl+S) চাপো, আর নিজের সোর্সের পাশেই তৈরি হওয়া PDF পড়ো। কম্পাইলের ত্রুটিগুলো ক্লিক করার মতো একটি তালিকায় সাজানো হয়, যা সোজা সমস্যার লাইনে নিয়ে যায়। যেকোনো git রিমোট থেকে আগে থেকে থাকা কোনো পেপার ক্লোন করো, তারপর টুলবার থেকেই কমিট ও পুশ করো। সহ-লেখক প্যানেলটি পেপারের জন্য নির্দিষ্ট একটি সত্যিকারের Kiro Crew চ্যাট সেশন, তাই তুমি PDF আপডেট হতে দেখতে দেখতেই এজেন্ট তোমার LaTeX পড়তে ও সম্পাদনা করতে পারে।\",\"display_name\":\"Papyrus\",\"highlight_1\":\"পাশে লাইভ PDF প্রিভিউ নিয়ে ভাগ করা প্যানের LaTeX এডিটর\",\"highlight_2\":\"সেভ করলেই কম্পাইল (Cmd+S, বা Windows ও Linux-এ Ctrl+S) — pdflatex বা tectonic দিয়ে, সঙ্গে bibtex চক্রটিও চালিয়ে দেওয়া হয়\",\"highlight_3\":\"TeX ইনস্টল করা নেই? এক ক্লিকেই যাচাই করা একটি Tectonic কম্পাইলার Papyrus-এর নিজের ফোল্ডারে বসে যায়\",\"highlight_4\":\"কম্পাইলারের ত্রুটি ও সতর্কতা ক্লিক করার মতো একটি তালিকায় সাজানো হয়, যা সোজা সেই লাইনে নিয়ে যায়\",\"highlight_5\":\"পেপারের জন্য নির্দিষ্ট AI সহ-লেখক চ্যাট — তুমি যে LaTeX দেখছ সেটিই পড়ে ও সম্পাদনা করে\",\"highlight_6\":\"যেকোনো git রিমোট থেকে একটি পেপার ক্লোন করো, তারপর টুলবার থেকেই কমিট, পুল ও পুশ করো\",\"highlight_7\":\"কম্পাইলার কখনও shell escape দিয়ে চলে না, তাই ক্ষতিকর কোনো .tex ফাইল কমান্ড চালাতে পারে না\",\"page_label\":\"Papyrus\",\"use_case_1\":\"compiled PDF-এর পাশে LaTeX paper লিখুন, build error থেকে সরাসরি source-এ যান এবং paper-এ সীমাবদ্ধ agent-এর সঙ্গে কাজ করুন।\"},\"page\":{\"actions\":\"কাজ\",\"clone\":\"ক্লোন করুন\",\"clone_url\":\"রিপোজিটরি URL\",\"clone_url_placeholder\":\"একটি git URL থেকে ক্লোন করুন…\",\"cloning\":\"ক্লোন হচ্ছে…\",\"compiled_count_label\":\"কম্পাইল হয়েছে\",\"compiler\":\"কম্পাইলার\",\"compiler_tip\":\"{{productName}} চালানো মেশিনে পাওয়া LaTeX কম্পাইলার। Papyrus আগে pdflatex বেছে নেয়, না পেলে tectonic।\",\"create\":\"তৈরি করুন\",\"create_one_above_or_clone_an_existing_repository\":\"উপরে একটি তৈরি করুন, বা বিদ্যমান কোনও রিপোজিটরি ক্লোন করুন।\",\"delete_paper\":\"{{name}} মুছুন\",\"delete_paper_confirm\":\"“{{name}}” এবং এর সব ফাইল মুছে ফেলবেন? এটি আর ফেরানো যাবে না।\",\"delete\":\"মুছুন\",\"downloading_compiler_progress\":\"ডাউনলোড হচ্ছে… {{total}}-এর মধ্যে {{done}}\",\"install_compiler\":\"কম্পাইলার ইনস্টল করুন\",\"installing_compiler\":\"ইনস্টল করা হচ্ছে…\",\"invalid_project_name\":\"পেপারের নামই তার ফোল্ডারের নাম হয়, তাই এতে শুধু ছোট হাতের ল্যাটিন অক্ষর (a–z), অঙ্ক (0–9), বিন্দু, হাইফেন আর আন্ডারস্কোর থাকতে পারে। নাম কোনো অক্ষর বা অঙ্ক দিয়ে শুরু হতে হবে এবং সর্বোচ্চ 64টি অক্ষরের হতে পারে।\",\"invalid_project_name_char\":\"“{{char}}” পেপারের নামে ব্যবহার করা যায় না। ছোট হাতের a–z, 0–9, .\xA0-⁠\xA0_ ব্যবহার করো।\",\"invalid_project_name_letter\":\"“{{char}}” ({{script}}, {{code}}) পেপারের নামে ব্যবহার করা যায় না। ছোট হাতের a–z, 0–9, .\xA0-⁠\xA0_ ব্যবহার করো।\",\"last_edited\":\"সর্বশেষ সম্পাদনা\",\"latex_papers_with_a_live_pdf_preview\":\"লাইভ PDF প্রিভিউ সহ LaTeX পেপার\",\"new_paper_name\":\"নতুন পেপারের নাম\",\"new_paper_name_placeholder\":\"আপনার পেপারের নাম দিন…\",\"no_compiler_found_install_texlive_or_tectonic\":\"এই মেশিনে কোনও LaTeX কম্পাইলার পাওয়া যায়নি। কম্পাইল করতে TeX Live (pdflatex) বা tectonic ইনস্টল করুন।\",\"no_compiler_install_bundled_prompt\":\"এই মেশিনে কোনও LaTeX কম্পাইলার পাওয়া যায়নি। সঙ্গে দেওয়া Tectonic কম্পাইলার ইনস্টল করুন — একটিই যাচাই করা ডাউনলোড, যা Papyrus-এর নিজের ফোল্ডারেই থাকে।\",\"no_papers_yet\":\"এখনও কোনও পেপার নেই\",\"none_found\":\"কিছুই নেই\",\"paper\":\"পেপার\",\"paper_name\":\"পেপারের নাম\",\"papers\":\"পেপার\",\"papyrus\":\"Papyrus\",\"pdf\":\"PDF\",\"pdf_missing_status\":\"কম্পাইল হয়নি\",\"pdf_ready_status\":\"প্রস্তুত\",\"rename_config_refused\":\"নামটি সেভ হয়নি: Papyrus এই পেপারের সেটিংস বদলাতে পারছে না।\",\"rename_paper\":\"{{name}} এর নাম বদলাও\",\"rename_paper_replaced\":\"লিস্ট লোড হওয়ার পর এই পেপারটি বদলেছে। লিস্ট এখন হালনাগাদ; নামটি আবার সেভ করতে Enter চাপো।\",\"rename_title_rejected\":\"দেখা যায় এমন অক্ষর দিয়ে একটি নাম লেখো, অথবা আবার {{name}} দেখাতে ঘরটি খালি করো।\",\"resize_document_panel\":\"নথি প্যানেলের আকার বদলান\",\"start_a_paper\":\"একটি পেপার শুরু করুন\",\"start_a_paper_tip\":\"প্রমিত article টেমপ্লেট থেকে একটি খালি পেপার তৈরি করুন, বা কোনও git রিমোট থেকে ক্লোন করুন — .tex ফাইল আছে এমন যে কোনওটিই চলবে।\",\"verifying_compiler\":\"যাচাই করা হচ্ছে…\",\"your_papers\":\"আপনার পেপার\"},\"preview\":{\"compile_to_see_the_pdf\":\"PDF দেখতে কম্পাইল করুন।\",\"download_pdf\":\"PDF ডাউনলোড করুন\",\"pdf_preview\":\"PDF প্রিভিউ\"},\"workspace\":{\"co_author\":\"সহ-লেখক\",\"co_author_conflict\":\"সহ-লেখক এই ফাইলটি পরিবর্তন করেছেন\",\"co_author_conflict_discard\":\"আমার পরিবর্তন বাতিল করে আবার লোড করুন\",\"co_author_conflict_discard_button\":\"পরিবর্তন বাতিল করুন\",\"co_author_conflict_discard_confirm\":\"“{{file}}”-এ আপনার অসংরক্ষিত পরিবর্তন বাতিল করে সহ-লেখকের সংস্করণ লোড করা হবে। এটি আর ফেরানো যাবে না।\",\"co_author_conflict_discard_title\":\"অসংরক্ষিত পরিবর্তন বাতিল করবেন?\",\"commit_and_push\":\"কমিট ও পুশ করুন\",\"commit_message_prompt\":\"এই কমিটের বর্ণনা দিন। এতে গবেষণাপত্রের সব পরিবর্তন যুক্ত হবে।\",\"compile\":\"কম্পাইল করুন\",\"compiling\":\"কম্পাইল হচ্ছে…\",\"agent_notice_title\":\"বিল্ট-ইন এজেন্ট দিয়ে খোলা হয়েছে\",\"agent_not_used\":\"এই চ্যাটে “{{name}}” এজেন্ট ব্যবহার করা যায়নি।\",\"context_not_attached\":\"পরবর্তী মেসেজে পেপারটির উল্লেখ করো যাতে সহ-লেখক এটি দেখতে পারে। উল্লেখ করার পরে এই বিজ্ঞপ্তিটি বন্ধ করতে পারো।\",\"context_notice_title\":\"এই পেপারটি সহ-লেখকের সাথে শেয়ার করা যায়নি\",\"cursor_position\":\"লা. {{line}}, কল. {{column}}\",\"delete_file_confirm\":\"“{{file}}” মুছে ফেলবেন?\",\"download_pdf\":\"PDF ডাউনলোড করুন\",\"editing\":\"{{file}} সম্পাদনা করছেন\",\"editing_unsaved\":\"{{file}} সম্পাদনা করছেন — সংরক্ষিত হয়নি\",\"error_count_one\":\"{{count}}টি ত্রুটি\",\"error_count_other\":\"{{count}}টি ত্রুটি\",\"git_branch\":\"বর্তমান ব্রাঞ্চ\",\"log\":\"লগ\",\"main_document\":\"মূল নথি\",\"new_file_prompt\":\"নতুন ফাইলের নাম দিন, যেমন methods.tex\",\"papers\":\"পেপার\",\"pull\":\"পুল করুন\",\"save_and_compile_hint\":\"সংরক্ষণ করে কম্পাইল করতে Cmd+S (Windows ও Linux-এ Ctrl+S) চাপুন।\",\"session_title\":\"Papyrus: {{name}}\",\"warning_count_one\":\"{{count}}টি সতর্কতা\",\"warning_count_other\":\"{{count}}টি সতর্কতা\",\"word_count_one\":\"{{count}}টি শব্দ\",\"word_count_other\":\"{{count}}টি শব্দ\"},\"settings\":{\"papyrus_agent\":\"Papyrus এজেন্ট\",\"papyrus_agent_tip\":\"যে এজেন্ট তোমার পেপারের পাশে খোলে। বিল্ট-ইন তোমার ডিফল্ট এজেন্টকে Papyrus-এর লেখার দক্ষতাসহ ব্যবহার করে। অন্য বিকল্পগুলো এই কম্পিউটারে ইনস্টল করা এজেন্ট, প্রতিটির নিজস্ব প্রম্পট ও দক্ষতা আছে।\",\"builtin\":\"বিল্ট-ইন (Papyrus দক্ষতা)\",\"agent_missing_option\":\"{{name}} (ইনস্টল করা নেই)\",\"no_agents\":\"এই কম্পিউটারে অন্য কোনও এজেন্ট ইনস্টল করা নেই। ~/.kiro/agents/-এ যোগ করা এজেন্ট এই তালিকায় দেখা যায়।\",\"uses_agent\":\"“{{name}}” এজেন্ট তোমার পেপারের পাশে খোলে।\",\"agent_not_installed\":\"এই কম্পিউটারে “{{name}}” নামে কোনও এজেন্ট ইনস্টল করা নেই, তাই পেপারের পাশে বিল্ট-ইন এজেন্ট খোলে।\",\"new_chats_only\":\"এই পছন্দ নতুন পেপার চ্যাটে প্রযোজ্য; যে পেপারের চ্যাট আগে থেকেই আছে, সেটির এজেন্ট একই থাকে।\",\"choice_needs_update\":\"অন্য এজেন্ট বেছে নিতে Kiro Crew আপডেট করো; এই সংস্করণ সবসময় বিল্ট-ইন এজেন্ট খোলে।\"}}}"),
 		components: {
 			"confirmDialog": { "cancel": "বাতিল" },
 			"resizeHandle": { "drag_to_resize": "আকার বদলাতে টানুন" }
@@ -364,6 +372,8 @@ var CATALOGS = {
 				"commit_message_prompt": "Beschreibe diesen Commit. Er erfasst jede Änderung im Papier.",
 				"compile": "Kompilieren",
 				"compiling": "Wird kompiliert…",
+				"agent_notice_title": "Mit dem integrierten Agenten geöffnet",
+				"agent_not_used": "Der Agent „{{name}}“ konnte für diesen Chat nicht verwendet werden.",
 				"context_not_attached": "Erwähne das Paper in deiner nächsten Nachricht, damit der Koautor es sehen kann. Du kannst diesen Hinweis nach der Erwähnung schließen.",
 				"context_notice_title": "Paper konnte nicht an den Koautor übergeben werden",
 				"cursor_position": "Z. {{line}}, Sp. {{column}}",
@@ -385,6 +395,17 @@ var CATALOGS = {
 				"warning_count_other": "{{count}} Warnungen",
 				"word_count_one": "{{count}} Wort",
 				"word_count_other": "{{count}} Wörter"
+			},
+			"settings": {
+				"papyrus_agent": "Papyrus-Agent",
+				"papyrus_agent_tip": "Der Agent, der sich neben deinem Paper öffnet. „Integriert“ nutzt deinen Standardagenten mit den Schreib-Skills von Papyrus. Die anderen Optionen sind die auf diesem Computer installierten Agenten, jeder mit eigenem Prompt und eigenen Skills.",
+				"builtin": "Integriert (Papyrus-Skills)",
+				"agent_missing_option": "{{name}} (nicht installiert)",
+				"no_agents": "Auf diesem Computer ist kein anderer Agent installiert. Agenten, die in ~/.kiro/agents/ hinzugefügt werden, erscheinen in dieser Liste.",
+				"uses_agent": "Der Agent „{{name}}“ öffnet sich neben deinem Paper.",
+				"agent_not_installed": "Auf diesem Computer ist kein Agent namens „{{name}}“ installiert, daher öffnet sich der integrierte Agent neben deinem Paper.",
+				"new_chats_only": "Neue Paper-Chats nutzen diese Auswahl; ein Paper, das schon einen Chat hat, behält dessen Agenten.",
+				"choice_needs_update": "Aktualisiere Kiro Crew, um einen anderen Agenten zu wählen; diese Version öffnet immer den integrierten."
 			}
 		} },
 		components: {
@@ -505,6 +526,8 @@ var CATALOGS = {
 				"commit_message_prompt": "Describe this commit. It stages every change in the paper.",
 				"compile": "Compile",
 				"compiling": "Compiling…",
+				"agent_notice_title": "Opened with the built-in agent",
+				"agent_not_used": "The agent “{{name}}” could not be used for this chat.",
 				"context_not_attached": "Mention the paper in your next message so the co-author can see it. You can dismiss this once you've mentioned it.",
 				"context_notice_title": "Couldn't share this paper with the co-author",
 				"cursor_position": "Ln {{line}}, Col {{column}}",
@@ -526,6 +549,17 @@ var CATALOGS = {
 				"warning_count_other": "{{count}} warnings",
 				"word_count_one": "{{count}} word",
 				"word_count_other": "{{count}} words"
+			},
+			"settings": {
+				"papyrus_agent": "Papyrus agent",
+				"papyrus_agent_tip": "The agent that opens beside your paper. Built-in uses your default agent with the Papyrus writing skills. The other choices are the agents installed on this computer, each with its own prompt and skills.",
+				"builtin": "Built-in (Papyrus skills)",
+				"agent_missing_option": "{{name}} (not installed)",
+				"no_agents": "No other agent is installed on this computer. Agents added to ~/.kiro/agents/ appear in this list.",
+				"uses_agent": "The agent “{{name}}” opens beside your paper.",
+				"agent_not_installed": "No agent named “{{name}}” is installed on this computer, so the built-in agent opens beside your paper.",
+				"new_chats_only": "New paper chats use this choice; a paper that already has a chat keeps that chat’s agent.",
+				"choice_needs_update": "Update Kiro Crew to choose another agent; this version always opens the built-in one."
 			}
 		} },
 		components: {
@@ -646,6 +680,8 @@ var CATALOGS = {
 				"commit_message_prompt": "Describe esta confirmación. Incluye todos los cambios del artículo.",
 				"compile": "Compilar",
 				"compiling": "Compilando…",
+				"agent_notice_title": "Abierto con el agente integrado",
+				"agent_not_used": "No se pudo usar el agente «{{name}}» en este chat.",
 				"context_not_attached": "Menciona el artículo en tu próximo mensaje para que el coautor pueda verlo. Puedes descartar este aviso una vez que lo hayas mencionado.",
 				"context_notice_title": "No se pudo compartir este artículo con el coautor",
 				"cursor_position": "Lín. {{line}}, col. {{column}}",
@@ -670,6 +706,17 @@ var CATALOGS = {
 				"word_count_many": "{{count}} palabras",
 				"word_count_one": "{{count}} palabra",
 				"word_count_other": "{{count}} palabras"
+			},
+			"settings": {
+				"papyrus_agent": "Agente de Papyrus",
+				"papyrus_agent_tip": "El agente que se abre junto a tu artículo. Integrado usa tu agente predeterminado con las habilidades de escritura de Papyrus. Las demás opciones son los agentes instalados en este equipo, cada uno con su propio prompt y sus propias habilidades.",
+				"builtin": "Integrado (habilidades de Papyrus)",
+				"agent_missing_option": "{{name}} (no instalado)",
+				"no_agents": "No hay ningún otro agente instalado en este equipo. Los agentes añadidos a ~/.kiro/agents/ aparecen en esta lista.",
+				"uses_agent": "El agente «{{name}}» se abre junto a tu artículo.",
+				"agent_not_installed": "No hay ningún agente llamado «{{name}}» instalado en este equipo, así que se abre el agente integrado junto a tu artículo.",
+				"new_chats_only": "Los chats de artículo nuevos usan esta opción; un artículo que ya tiene un chat conserva el agente de ese chat.",
+				"choice_needs_update": "Actualiza Kiro Crew para elegir otro agente; esta versión siempre abre el integrado."
 			}
 		} },
 		components: {
@@ -790,6 +837,8 @@ var CATALOGS = {
 				"commit_message_prompt": "Décrivez ce commit. Il inclut toutes les modifications de l’article.",
 				"compile": "Compiler",
 				"compiling": "Compilation…",
+				"agent_notice_title": "Ouvert avec l’agent intégré",
+				"agent_not_used": "L’agent « {{name}} » n’a pas pu être utilisé pour ce chat.",
 				"context_not_attached": "Mentionne l'article dans ton prochain message pour que le coauteur puisse le voir. Tu peux fermer cet avis une fois la mention faite.",
 				"context_notice_title": "Impossible de partager cet article avec le coauteur",
 				"cursor_position": "Ligne {{line}}, col. {{column}}",
@@ -814,6 +863,17 @@ var CATALOGS = {
 				"word_count_many": "{{count}} mots",
 				"word_count_one": "{{count}} mot",
 				"word_count_other": "{{count}} mots"
+			},
+			"settings": {
+				"papyrus_agent": "Agent Papyrus",
+				"papyrus_agent_tip": "L’agent qui s’ouvre à côté de votre article. Intégré utilise votre agent par défaut avec les compétences d’écriture de Papyrus. Les autres choix sont les agents installés sur cet ordinateur, chacun avec son propre prompt et ses propres compétences.",
+				"builtin": "Intégré (compétences Papyrus)",
+				"agent_missing_option": "{{name}} (non installé)",
+				"no_agents": "Aucun autre agent n’est installé sur cet ordinateur. Les agents ajoutés à ~/.kiro/agents/ apparaissent dans cette liste.",
+				"uses_agent": "L’agent « {{name}} » s’ouvre à côté de votre article.",
+				"agent_not_installed": "Aucun agent nommé « {{name}} » n’est installé sur cet ordinateur, donc l’agent intégré s’ouvre à côté de votre article.",
+				"new_chats_only": "Les nouveaux chats d’article utilisent ce choix ; un article qui a déjà un chat garde l’agent de ce chat.",
+				"choice_needs_update": "Mettez à jour Kiro Crew pour choisir un autre agent ; cette version ouvre toujours l’agent intégré."
 			}
 		} },
 		components: {
@@ -832,7 +892,7 @@ var CATALOGS = {
 		} }
 	},
 	hi: {
-		apps: /* @__PURE__ */ JSON.parse("{\"papyrus\":{\"coAuthor\":{\"agent_panel\":\"Papyrus एजेंट\",\"close_co_author_panel\":\"सह-लेखक पैनल बंद करें\",\"close_panel\":\"पैनल बंद करें — सत्र खुला रहेगा\",\"co_author\":\"सह-लेखक\",\"co_author_chat\":\"सह-लेखक चैट\",\"no_co_author_session_for_this_paper_yet\":\"इस पेपर के लिए अभी कोई सह-लेखक सत्र नहीं है।\",\"open_in_chat_page\":\"चैट पेज में खोलें\",\"start_a_session\":\"सत्र शुरू करें\",\"starting_session\":\"सत्र शुरू हो रहा है…\"},\"diagnostics\":{\"jump_to_line\":\"पंक्ति {{line}} पर जाएँ\",\"line_short\":\"पं. {{line}}\",\"no_messages\":\"कंपाइलर ने कुछ नहीं बताया।\",\"typesetting_hints_one\":\"{{count}} टाइपसेटिंग सुझाव\",\"typesetting_hints_other\":\"{{count}} टाइपसेटिंग सुझाव\"},\"fileTree\":{\"delete_file\":\"{{file}} हटाएँ\",\"files\":\"फ़ाइलें\",\"main\":\"मुख्य\",\"new_file\":\"नई फ़ाइल\",\"no_source_files\":\"कोई स्रोत फ़ाइल नहीं।\"},\"manifest\":{\"configuration_1\":\"ऐप से managed Tectonic इंस्टॉल करें या tectonic अथवा pdflatex को PATH में रखें, फिर पेपर बनाएँ या पहले से कॉन्फ़िगर non-interactive Git credential वाली रिपॉज़िटरी clone करें।\",\"description\":\"लाइव PDF प्रीव्यू और AI सह-लेखक वाला LaTeX पेपर एडिटर। स्प्लिट-पेन एडिटर में लिखो, pdflatex या tectonic से कंपाइल करने के लिए Cmd+S (Windows और Linux पर Ctrl+S) दबाओ, और रेंडर हुई PDF अपने सोर्स के साथ पढ़ो। कंपाइल की गलतियाँ एक क्लिक करने योग्य सूची में बदल जाती हैं जो सीधे गड़बड़ वाली लाइन पर ले जाती है। किसी भी git रिमोट से मौजूदा पेपर क्लोन करो, फिर टूलबार से कमिट और पुश करो। सह-लेखक पैनल पेपर तक सीमित एक असली Kiro Crew चैट सेशन है, इसलिए एजेंट तुम्हारा LaTeX पढ़ और बदल सकता है जबकि तुम PDF अपडेट होते देखते हो।\",\"display_name\":\"Papyrus\",\"highlight_1\":\"साथ में लाइव PDF प्रीव्यू वाला स्प्लिट-पेन LaTeX एडिटर\",\"highlight_2\":\"सेव पर कंपाइल (Cmd+S, या Windows और Linux पर Ctrl+S) pdflatex या tectonic से, और bibtex चक्र तुम्हारे लिए चला दिया जाता है\",\"highlight_3\":\"TeX इंस्टॉल नहीं है? एक क्लिक में जाँचा-परखा Tectonic कंपाइलर Papyrus के अपने फ़ोल्डर में इंस्टॉल हो जाता है\",\"highlight_4\":\"कंपाइलर की गलतियाँ और चेतावनियाँ एक क्लिक करने योग्य सूची में बदलती हैं जो सीधे उस लाइन पर ले जाती है\",\"highlight_5\":\"पेपर तक सीमित AI सह-लेखक चैट — यह वही LaTeX पढ़ता और बदलता है जो तुम देख रहे हो\",\"highlight_6\":\"किसी भी git रिमोट से पेपर क्लोन करो, फिर टूलबार से कमिट, पुल और पुश करो\",\"highlight_7\":\"कंपाइलर को कभी shell escape के साथ नहीं चलाता, इसलिए कोई ख़तरनाक .tex फ़ाइल कमांड नहीं चला सकती\",\"page_label\":\"Papyrus\",\"use_case_1\":\"संकलित PDF के साथ LaTeX पेपर लिखें, build error से सीधे source पर जाएँ और पेपर तक सीमित agent के साथ काम करें।\"},\"page\":{\"actions\":\"कार्रवाइयाँ\",\"clone\":\"क्लोन करें\",\"clone_url\":\"रिपॉज़िटरी URL\",\"clone_url_placeholder\":\"किसी git URL से क्लोन करें…\",\"cloning\":\"क्लोन हो रहा है…\",\"compiled_count_label\":\"कंपाइल हुए\",\"compiler\":\"कंपाइलर\",\"compiler_tip\":\"{{productName}} चलाने वाली मशीन पर मिला LaTeX कंपाइलर। Papyrus पहले pdflatex चुनता है, न मिलने पर tectonic।\",\"create\":\"बनाएँ\",\"create_one_above_or_clone_an_existing_repository\":\"ऊपर एक नया बनाएँ, या कोई मौजूदा रिपॉज़िटरी क्लोन करें।\",\"delete_paper\":\"{{name}} हटाएँ\",\"delete_paper_confirm\":\"“{{name}}” और उसकी सभी फ़ाइलें हटाएँ? इसे पूर्ववत नहीं किया जा सकता।\",\"delete\":\"हटाएँ\",\"downloading_compiler_progress\":\"डाउनलोड हो रहा है… {{total}} में से {{done}}\",\"install_compiler\":\"कंपाइलर इंस्टॉल करें\",\"installing_compiler\":\"इंस्टॉल हो रहा है…\",\"invalid_project_name\":\"पेपर का नाम उसके फ़ोल्डर का नाम बनता है, इसलिए उसमें सिर्फ़ छोटे लैटिन अक्षर (a–z), अंक (0–9), बिंदु, हाइफ़न और अंडरस्कोर हो सकते हैं। नाम किसी अक्षर या अंक से शुरू होना चाहिए और उसमें ज़्यादा से ज़्यादा 64 वर्ण हो सकते हैं।\",\"invalid_project_name_char\":\"“{{char}}” पेपर के नाम में इस्तेमाल नहीं किया जा सकता। छोटे अक्षर a–z, 0–9, .\xA0-⁠\xA0_ इस्तेमाल करो।\",\"invalid_project_name_letter\":\"“{{char}}” ({{script}}, {{code}}) पेपर के नाम में इस्तेमाल नहीं किया जा सकता। छोटे अक्षर a–z, 0–9, .\xA0-⁠\xA0_ इस्तेमाल करो।\",\"last_edited\":\"अंतिम संपादन\",\"latex_papers_with_a_live_pdf_preview\":\"लाइव PDF प्रीव्यू के साथ LaTeX पेपर\",\"new_paper_name\":\"नए पेपर का नाम\",\"new_paper_name_placeholder\":\"अपने पेपर को नाम दें…\",\"no_compiler_found_install_texlive_or_tectonic\":\"इस मशीन पर कोई LaTeX कंपाइलर नहीं मिला। कंपाइल करने के लिए TeX Live (pdflatex) या tectonic इंस्टॉल करें।\",\"no_compiler_install_bundled_prompt\":\"इस मशीन पर कोई LaTeX कंपाइलर नहीं मिला। साथ में दिया गया Tectonic कंपाइलर इंस्टॉल करें — एक ही सत्यापित डाउनलोड, जो Papyrus के अपने फ़ोल्डर में ही रहता है।\",\"no_papers_yet\":\"अभी कोई पेपर नहीं\",\"none_found\":\"कोई नहीं\",\"paper\":\"पेपर\",\"paper_name\":\"पेपर का नाम\",\"papers\":\"पेपर\",\"papyrus\":\"Papyrus\",\"pdf\":\"PDF\",\"pdf_missing_status\":\"कंपाइल नहीं हुआ\",\"pdf_ready_status\":\"तैयार\",\"rename_config_refused\":\"नाम सेव नहीं हुआ: Papyrus इस पेपर की सेटिंग्स नहीं बदल सकता।\",\"rename_paper\":\"{{name}} का नाम बदलें\",\"rename_paper_replaced\":\"सूची लोड होने के बाद यह पेपर बदल गया है। सूची अब अपडेट है; नाम फिर से सेव करने के लिए Enter दबाओ।\",\"rename_title_rejected\":\"दिखने वाले अक्षरों के साथ नाम लिखो, या फिर से {{name}} दिखाने के लिए फ़ील्ड खाली करो।\",\"resize_document_panel\":\"दस्तावेज़ पैनल का आकार बदलें\",\"start_a_paper\":\"पेपर शुरू करें\",\"start_a_paper_tip\":\"मानक article टेम्पलेट से खाली पेपर बनाएँ, या किसी git रिमोट से क्लोन करें — .tex फ़ाइल वाला कोई भी रिपॉज़िटरी चलेगा।\",\"verifying_compiler\":\"सत्यापित हो रहा है…\",\"your_papers\":\"तुम्हारे पेपर\"},\"preview\":{\"compile_to_see_the_pdf\":\"PDF देखने के लिए कंपाइल करें।\",\"download_pdf\":\"PDF डाउनलोड करें\",\"pdf_preview\":\"PDF प्रीव्यू\"},\"workspace\":{\"co_author\":\"सह-लेखक\",\"co_author_conflict\":\"सह-लेखक ने यह फ़ाइल बदली\",\"co_author_conflict_discard\":\"मेरे बदलाव छोड़ें और फिर लोड करें\",\"co_author_conflict_discard_button\":\"बदलाव छोड़ें\",\"co_author_conflict_discard_confirm\":\"“{{file}}” में तुम्हारे सहेजे न गए बदलाव छोड़कर सह-लेखक का संस्करण लोड किया जाएगा। इसे पूर्ववत नहीं किया जा सकता।\",\"co_author_conflict_discard_title\":\"सहेजे न गए बदलाव छोड़ें?\",\"commit_and_push\":\"कमिट करें और पुश करें\",\"commit_message_prompt\":\"इस कमिट का वर्णन करें। इसमें पेपर के सभी बदलाव शामिल होंगे।\",\"compile\":\"कंपाइल करें\",\"compiling\":\"कंपाइल हो रहा है…\",\"context_not_attached\":\"अगले संदेश में पेपर का उल्लेख करो ताकि सह-लेखक उसे देख सके। उल्लेख करने के बाद तुम इस सूचना को बंद कर सकते हो।\",\"context_notice_title\":\"यह पेपर सह-लेखक के साथ साझा नहीं हो सका\",\"cursor_position\":\"पं. {{line}}, स्तं. {{column}}\",\"delete_file_confirm\":\"“{{file}}” हटाएँ?\",\"download_pdf\":\"PDF डाउनलोड करें\",\"editing\":\"{{file}} संपादित हो रही है\",\"editing_unsaved\":\"{{file}} संपादित हो रही है — सहेजी नहीं गई\",\"error_count_one\":\"{{count}} त्रुटि\",\"error_count_other\":\"{{count}} त्रुटियाँ\",\"git_branch\":\"वर्तमान ब्रांच\",\"log\":\"लॉग\",\"main_document\":\"मुख्य दस्तावेज़\",\"new_file_prompt\":\"नई फ़ाइल का नाम दें, उदाहरण के लिए methods.tex\",\"papers\":\"पेपर\",\"pull\":\"पुल करें\",\"save_and_compile_hint\":\"सहेजने और कंपाइल करने के लिए Cmd+S (Windows और Linux पर Ctrl+S) दबाएँ।\",\"session_title\":\"Papyrus: {{name}}\",\"warning_count_one\":\"{{count}} चेतावनी\",\"warning_count_other\":\"{{count}} चेतावनियाँ\",\"word_count_one\":\"{{count}} शब्द\",\"word_count_other\":\"{{count}} शब्द\"}}}"),
+		apps: /* @__PURE__ */ JSON.parse("{\"papyrus\":{\"coAuthor\":{\"agent_panel\":\"Papyrus एजेंट\",\"close_co_author_panel\":\"सह-लेखक पैनल बंद करें\",\"close_panel\":\"पैनल बंद करें — सत्र खुला रहेगा\",\"co_author\":\"सह-लेखक\",\"co_author_chat\":\"सह-लेखक चैट\",\"no_co_author_session_for_this_paper_yet\":\"इस पेपर के लिए अभी कोई सह-लेखक सत्र नहीं है।\",\"open_in_chat_page\":\"चैट पेज में खोलें\",\"start_a_session\":\"सत्र शुरू करें\",\"starting_session\":\"सत्र शुरू हो रहा है…\"},\"diagnostics\":{\"jump_to_line\":\"पंक्ति {{line}} पर जाएँ\",\"line_short\":\"पं. {{line}}\",\"no_messages\":\"कंपाइलर ने कुछ नहीं बताया।\",\"typesetting_hints_one\":\"{{count}} टाइपसेटिंग सुझाव\",\"typesetting_hints_other\":\"{{count}} टाइपसेटिंग सुझाव\"},\"fileTree\":{\"delete_file\":\"{{file}} हटाएँ\",\"files\":\"फ़ाइलें\",\"main\":\"मुख्य\",\"new_file\":\"नई फ़ाइल\",\"no_source_files\":\"कोई स्रोत फ़ाइल नहीं।\"},\"manifest\":{\"configuration_1\":\"ऐप से managed Tectonic इंस्टॉल करें या tectonic अथवा pdflatex को PATH में रखें, फिर पेपर बनाएँ या पहले से कॉन्फ़िगर non-interactive Git credential वाली रिपॉज़िटरी clone करें।\",\"description\":\"लाइव PDF प्रीव्यू और AI सह-लेखक वाला LaTeX पेपर एडिटर। स्प्लिट-पेन एडिटर में लिखो, pdflatex या tectonic से कंपाइल करने के लिए Cmd+S (Windows और Linux पर Ctrl+S) दबाओ, और रेंडर हुई PDF अपने सोर्स के साथ पढ़ो। कंपाइल की गलतियाँ एक क्लिक करने योग्य सूची में बदल जाती हैं जो सीधे गड़बड़ वाली लाइन पर ले जाती है। किसी भी git रिमोट से मौजूदा पेपर क्लोन करो, फिर टूलबार से कमिट और पुश करो। सह-लेखक पैनल पेपर तक सीमित एक असली Kiro Crew चैट सेशन है, इसलिए एजेंट तुम्हारा LaTeX पढ़ और बदल सकता है जबकि तुम PDF अपडेट होते देखते हो।\",\"display_name\":\"Papyrus\",\"highlight_1\":\"साथ में लाइव PDF प्रीव्यू वाला स्प्लिट-पेन LaTeX एडिटर\",\"highlight_2\":\"सेव पर कंपाइल (Cmd+S, या Windows और Linux पर Ctrl+S) pdflatex या tectonic से, और bibtex चक्र तुम्हारे लिए चला दिया जाता है\",\"highlight_3\":\"TeX इंस्टॉल नहीं है? एक क्लिक में जाँचा-परखा Tectonic कंपाइलर Papyrus के अपने फ़ोल्डर में इंस्टॉल हो जाता है\",\"highlight_4\":\"कंपाइलर की गलतियाँ और चेतावनियाँ एक क्लिक करने योग्य सूची में बदलती हैं जो सीधे उस लाइन पर ले जाती है\",\"highlight_5\":\"पेपर तक सीमित AI सह-लेखक चैट — यह वही LaTeX पढ़ता और बदलता है जो तुम देख रहे हो\",\"highlight_6\":\"किसी भी git रिमोट से पेपर क्लोन करो, फिर टूलबार से कमिट, पुल और पुश करो\",\"highlight_7\":\"कंपाइलर को कभी shell escape के साथ नहीं चलाता, इसलिए कोई ख़तरनाक .tex फ़ाइल कमांड नहीं चला सकती\",\"page_label\":\"Papyrus\",\"use_case_1\":\"संकलित PDF के साथ LaTeX पेपर लिखें, build error से सीधे source पर जाएँ और पेपर तक सीमित agent के साथ काम करें।\"},\"page\":{\"actions\":\"कार्रवाइयाँ\",\"clone\":\"क्लोन करें\",\"clone_url\":\"रिपॉज़िटरी URL\",\"clone_url_placeholder\":\"किसी git URL से क्लोन करें…\",\"cloning\":\"क्लोन हो रहा है…\",\"compiled_count_label\":\"कंपाइल हुए\",\"compiler\":\"कंपाइलर\",\"compiler_tip\":\"{{productName}} चलाने वाली मशीन पर मिला LaTeX कंपाइलर। Papyrus पहले pdflatex चुनता है, न मिलने पर tectonic।\",\"create\":\"बनाएँ\",\"create_one_above_or_clone_an_existing_repository\":\"ऊपर एक नया बनाएँ, या कोई मौजूदा रिपॉज़िटरी क्लोन करें।\",\"delete_paper\":\"{{name}} हटाएँ\",\"delete_paper_confirm\":\"“{{name}}” और उसकी सभी फ़ाइलें हटाएँ? इसे पूर्ववत नहीं किया जा सकता।\",\"delete\":\"हटाएँ\",\"downloading_compiler_progress\":\"डाउनलोड हो रहा है… {{total}} में से {{done}}\",\"install_compiler\":\"कंपाइलर इंस्टॉल करें\",\"installing_compiler\":\"इंस्टॉल हो रहा है…\",\"invalid_project_name\":\"पेपर का नाम उसके फ़ोल्डर का नाम बनता है, इसलिए उसमें सिर्फ़ छोटे लैटिन अक्षर (a–z), अंक (0–9), बिंदु, हाइफ़न और अंडरस्कोर हो सकते हैं। नाम किसी अक्षर या अंक से शुरू होना चाहिए और उसमें ज़्यादा से ज़्यादा 64 वर्ण हो सकते हैं।\",\"invalid_project_name_char\":\"“{{char}}” पेपर के नाम में इस्तेमाल नहीं किया जा सकता। छोटे अक्षर a–z, 0–9, .\xA0-⁠\xA0_ इस्तेमाल करो।\",\"invalid_project_name_letter\":\"“{{char}}” ({{script}}, {{code}}) पेपर के नाम में इस्तेमाल नहीं किया जा सकता। छोटे अक्षर a–z, 0–9, .\xA0-⁠\xA0_ इस्तेमाल करो।\",\"last_edited\":\"अंतिम संपादन\",\"latex_papers_with_a_live_pdf_preview\":\"लाइव PDF प्रीव्यू के साथ LaTeX पेपर\",\"new_paper_name\":\"नए पेपर का नाम\",\"new_paper_name_placeholder\":\"अपने पेपर को नाम दें…\",\"no_compiler_found_install_texlive_or_tectonic\":\"इस मशीन पर कोई LaTeX कंपाइलर नहीं मिला। कंपाइल करने के लिए TeX Live (pdflatex) या tectonic इंस्टॉल करें।\",\"no_compiler_install_bundled_prompt\":\"इस मशीन पर कोई LaTeX कंपाइलर नहीं मिला। साथ में दिया गया Tectonic कंपाइलर इंस्टॉल करें — एक ही सत्यापित डाउनलोड, जो Papyrus के अपने फ़ोल्डर में ही रहता है।\",\"no_papers_yet\":\"अभी कोई पेपर नहीं\",\"none_found\":\"कोई नहीं\",\"paper\":\"पेपर\",\"paper_name\":\"पेपर का नाम\",\"papers\":\"पेपर\",\"papyrus\":\"Papyrus\",\"pdf\":\"PDF\",\"pdf_missing_status\":\"कंपाइल नहीं हुआ\",\"pdf_ready_status\":\"तैयार\",\"rename_config_refused\":\"नाम सेव नहीं हुआ: Papyrus इस पेपर की सेटिंग्स नहीं बदल सकता।\",\"rename_paper\":\"{{name}} का नाम बदलें\",\"rename_paper_replaced\":\"सूची लोड होने के बाद यह पेपर बदल गया है। सूची अब अपडेट है; नाम फिर से सेव करने के लिए Enter दबाओ।\",\"rename_title_rejected\":\"दिखने वाले अक्षरों के साथ नाम लिखो, या फिर से {{name}} दिखाने के लिए फ़ील्ड खाली करो।\",\"resize_document_panel\":\"दस्तावेज़ पैनल का आकार बदलें\",\"start_a_paper\":\"पेपर शुरू करें\",\"start_a_paper_tip\":\"मानक article टेम्पलेट से खाली पेपर बनाएँ, या किसी git रिमोट से क्लोन करें — .tex फ़ाइल वाला कोई भी रिपॉज़िटरी चलेगा।\",\"verifying_compiler\":\"सत्यापित हो रहा है…\",\"your_papers\":\"तुम्हारे पेपर\"},\"preview\":{\"compile_to_see_the_pdf\":\"PDF देखने के लिए कंपाइल करें।\",\"download_pdf\":\"PDF डाउनलोड करें\",\"pdf_preview\":\"PDF प्रीव्यू\"},\"workspace\":{\"co_author\":\"सह-लेखक\",\"co_author_conflict\":\"सह-लेखक ने यह फ़ाइल बदली\",\"co_author_conflict_discard\":\"मेरे बदलाव छोड़ें और फिर लोड करें\",\"co_author_conflict_discard_button\":\"बदलाव छोड़ें\",\"co_author_conflict_discard_confirm\":\"“{{file}}” में तुम्हारे सहेजे न गए बदलाव छोड़कर सह-लेखक का संस्करण लोड किया जाएगा। इसे पूर्ववत नहीं किया जा सकता।\",\"co_author_conflict_discard_title\":\"सहेजे न गए बदलाव छोड़ें?\",\"commit_and_push\":\"कमिट करें और पुश करें\",\"commit_message_prompt\":\"इस कमिट का वर्णन करें। इसमें पेपर के सभी बदलाव शामिल होंगे।\",\"compile\":\"कंपाइल करें\",\"compiling\":\"कंपाइल हो रहा है…\",\"agent_notice_title\":\"बिल्ट-इन एजेंट के साथ खुला\",\"agent_not_used\":\"इस चैट के लिए एजेंट “{{name}}” का इस्तेमाल नहीं हो सका।\",\"context_not_attached\":\"अगले संदेश में पेपर का उल्लेख करो ताकि सह-लेखक उसे देख सके। उल्लेख करने के बाद तुम इस सूचना को बंद कर सकते हो।\",\"context_notice_title\":\"यह पेपर सह-लेखक के साथ साझा नहीं हो सका\",\"cursor_position\":\"पं. {{line}}, स्तं. {{column}}\",\"delete_file_confirm\":\"“{{file}}” हटाएँ?\",\"download_pdf\":\"PDF डाउनलोड करें\",\"editing\":\"{{file}} संपादित हो रही है\",\"editing_unsaved\":\"{{file}} संपादित हो रही है — सहेजी नहीं गई\",\"error_count_one\":\"{{count}} त्रुटि\",\"error_count_other\":\"{{count}} त्रुटियाँ\",\"git_branch\":\"वर्तमान ब्रांच\",\"log\":\"लॉग\",\"main_document\":\"मुख्य दस्तावेज़\",\"new_file_prompt\":\"नई फ़ाइल का नाम दें, उदाहरण के लिए methods.tex\",\"papers\":\"पेपर\",\"pull\":\"पुल करें\",\"save_and_compile_hint\":\"सहेजने और कंपाइल करने के लिए Cmd+S (Windows और Linux पर Ctrl+S) दबाएँ।\",\"session_title\":\"Papyrus: {{name}}\",\"warning_count_one\":\"{{count}} चेतावनी\",\"warning_count_other\":\"{{count}} चेतावनियाँ\",\"word_count_one\":\"{{count}} शब्द\",\"word_count_other\":\"{{count}} शब्द\"},\"settings\":{\"papyrus_agent\":\"Papyrus एजेंट\",\"papyrus_agent_tip\":\"वह एजेंट जो तुम्हारे पेपर के बगल में खुलता है। बिल्ट-इन तुम्हारे डिफ़ॉल्ट एजेंट को Papyrus के लेखन कौशलों के साथ इस्तेमाल करता है। बाकी विकल्प इस कंप्यूटर पर इंस्टॉल एजेंट हैं, हर एक का अपना प्रॉम्प्ट और अपने कौशल हैं।\",\"builtin\":\"बिल्ट-इन (Papyrus कौशल)\",\"agent_missing_option\":\"{{name}} (इंस्टॉल नहीं है)\",\"no_agents\":\"इस कंप्यूटर पर कोई दूसरा एजेंट इंस्टॉल नहीं है। ~/.kiro/agents/ में जोड़े गए एजेंट इस सूची में दिखते हैं।\",\"uses_agent\":\"एजेंट “{{name}}” तुम्हारे पेपर के बगल में खुलता है।\",\"agent_not_installed\":\"इस कंप्यूटर पर “{{name}}” नाम का कोई एजेंट इंस्टॉल नहीं है, इसलिए पेपर के बगल में बिल्ट-इन एजेंट खुलता है।\",\"new_chats_only\":\"यह विकल्प नए पेपर चैट पर लागू होता है; जिस पेपर का चैट पहले से है, उसका एजेंट वही रहता है।\",\"choice_needs_update\":\"दूसरा एजेंट चुनने के लिए Kiro Crew अपडेट करो; यह संस्करण हमेशा बिल्ट-इन एजेंट खोलता है।\"}}}"),
 		components: {
 			"confirmDialog": { "cancel": "रद्द करें" },
 			"resizeHandle": { "drag_to_resize": "आकार बदलने के लिए खींचें" }
@@ -951,6 +1011,8 @@ var CATALOGS = {
 				"commit_message_prompt": "Descrivi questo commit. Includerà tutte le modifiche dell’articolo.",
 				"compile": "Compila",
 				"compiling": "Compilazione…",
+				"agent_notice_title": "Aperta con l’agente integrato",
+				"agent_not_used": "Non è stato possibile usare l’agente “{{name}}” per questa chat.",
 				"context_not_attached": "Menziona l'articolo nel prossimo messaggio così il coautore potrà vederlo. Puoi chiudere questo avviso dopo la menzione.",
 				"context_notice_title": "Non è stato possibile condividere questo articolo con il coautore",
 				"cursor_position": "Riga {{line}}, col. {{column}}",
@@ -975,6 +1037,17 @@ var CATALOGS = {
 				"word_count_many": "{{count}} parole",
 				"word_count_one": "{{count}} parola",
 				"word_count_other": "{{count}} parole"
+			},
+			"settings": {
+				"papyrus_agent": "Agente Papyrus",
+				"papyrus_agent_tip": "L’agente che si apre accanto al tuo articolo. Integrato usa il tuo agente predefinito con le competenze di scrittura di Papyrus. Le altre scelte sono gli agenti installati su questo computer, ognuno con il proprio prompt e le proprie competenze.",
+				"builtin": "Integrato (competenze Papyrus)",
+				"agent_missing_option": "{{name}} (non installato)",
+				"no_agents": "Nessun altro agente è installato su questo computer. Gli agenti aggiunti a ~/.kiro/agents/ compaiono in questo elenco.",
+				"uses_agent": "L’agente “{{name}}” si apre accanto al tuo articolo.",
+				"agent_not_installed": "Nessun agente chiamato “{{name}}” è installato su questo computer, quindi accanto al tuo articolo si apre l’agente integrato.",
+				"new_chats_only": "Le nuove chat degli articoli usano questa scelta; un articolo che ha già una chat mantiene l’agente di quella chat.",
+				"choice_needs_update": "Aggiorna Kiro Crew per scegliere un altro agente; questa versione apre sempre quello integrato."
 			}
 		} },
 		components: {
@@ -993,126 +1066,7 @@ var CATALOGS = {
 		} }
 	},
 	ja: {
-		apps: { "papyrus": {
-			"coAuthor": {
-				"agent_panel": "Papyrus エージェント",
-				"close_co_author_panel": "共著者パネルを閉じる",
-				"close_panel": "パネルを閉じます。セッションは開いたままです",
-				"co_author": "共著者",
-				"co_author_chat": "共著者チャット",
-				"no_co_author_session_for_this_paper_yet": "このペーパーの共著者セッションはまだありません。",
-				"open_in_chat_page": "チャットページで開く",
-				"start_a_session": "セッションを開始",
-				"starting_session": "セッション開始中…"
-			},
-			"diagnostics": {
-				"jump_to_line": "{{line}} 行目に移動",
-				"line_short": "L{{line}}",
-				"no_messages": "コンパイラーが何も報告していません。",
-				"typesetting_hints_other": "{{count}} 件の植字ヒント"
-			},
-			"fileTree": {
-				"delete_file": "{{file}} を削除",
-				"files": "ファイル",
-				"main": "メイン",
-				"new_file": "新規ファイル",
-				"no_source_files": "ソースファイルがありません。"
-			},
-			"manifest": {
-				"configuration_1": "アプリから管理対象の Tectonic をインストールするか、tectonic または pdflatex を PATH に追加します。その後、論文を作成するか、非対話型の Git 認証情報を事前設定してリポジトリをクローンします。",
-				"description": "LaTeX ペーパーエディターで、ライブ PDF プレビューと AI 共著者を備えています。スプリットペインエディターで執筆し、Cmd+S（Windows および Linux では Ctrl+S）を押して pdflatex または tectonic でコンパイルします。ソースの横でレンダリングされた PDF を読みます。コンパイルエラーはクリック可能なリストに解析され、問題のある行にジャンプします。任意の git リモートから既存のペーパーをクローンして、ツールバーからコミットしてプッシュします。共著者パネルは、ペーパーにスコープされた実際の Kiro Crew チャットセッションであるため、エージェントは LaTeX を読み取りして編集でき、PDF が更新されるのを見ることができます。",
-				"display_name": "Papyrus",
-				"highlight_1": "ライブ PDF プレビュー横のスプリットペイン LaTeX エディター",
-				"highlight_2": "保存時にコンパイル（Cmd+S、または Windows および Linux では Ctrl+S）pdflatex または tectonic 経由、bibtex サイクルを実行します",
-				"highlight_3": "TeX がインストールされていない場合は、Papyrus 独自のフォルダーに検証済み Tectonic コンパイラーをワンクリックでインストールします",
-				"highlight_4": "コンパイラーのエラーと警告は、クリック可能なリストに解析され、その行にジャンプします",
-				"highlight_5": "AI 共著者チャット、ペーパーにスコープ。見ている LaTeX を読み取りおよび編集します",
-				"highlight_6": "任意の git リモートからペーパーをクローンして、ツールバーからコミット、プル、プッシュします",
-				"highlight_7": "シェルエスケープなしでコンパイラーを実行するため、敵対的な .tex ファイルはコマンドを実行できません",
-				"page_label": "Papyrus",
-				"use_case_1": "コンパイル済み PDF と並べて LaTeX 論文を執筆し、ビルドエラーからソースへ移動し、論文専用エージェントと共同作業します。"
-			},
-			"page": {
-				"actions": "操作",
-				"clone": "クローン",
-				"clone_url": "リポジトリー URL",
-				"clone_url_placeholder": "git URL からクローン…",
-				"cloning": "クローン中…",
-				"compiled_count_label": "コンパイル済み",
-				"compiler": "コンパイラー",
-				"compiler_tip": "{{productName}} を実行しているマシンで見つかった LaTeX コンパイラー。Papyrus は pdflatex を優先し、tectonic にフォールバックします。",
-				"create": "作成",
-				"create_one_above_or_clone_an_existing_repository": "上記を作成するか、既存のリポジトリーをクローンしてください。",
-				"delete_paper": "{{name}} を削除",
-				"delete_paper_confirm": "「{{name}}」とそのすべてのファイルを削除しますか？これは取り消せません。",
-				"delete": "削除",
-				"downloading_compiler_progress": "ダウンロード中… {{done}} / {{total}}",
-				"install_compiler": "コンパイラーをインストール",
-				"installing_compiler": "インストール中…",
-				"invalid_project_name": "ペーパー名はフォルダー名になるため、使用できるのは小文字のラテン文字（a–z）、数字（0–9）、ピリオド、ハイフン、アンダースコアのみです。先頭は英字か数字にし、64 文字以内にする必要があります。",
-				"invalid_project_name_char": "「{{char}}」はペーパー名に使用できません。小文字の a–z、0–9、.\xA0-⁠\xA0_ を使用してください。",
-				"invalid_project_name_letter": "「{{char}}」（{{script}}、{{code}}）はペーパー名に使用できません。小文字の a–z、0–9、.\xA0-⁠\xA0_ を使用してください。",
-				"last_edited": "最終編集",
-				"latex_papers_with_a_live_pdf_preview": "ライブ PDF プレビュー付き LaTeX ペーパー",
-				"new_paper_name": "新規ペーパー名",
-				"new_paper_name_placeholder": "ペーパーに名前を付けます…",
-				"no_compiler_found_install_texlive_or_tectonic": "このマシンで LaTeX コンパイラーが見つかりません。コンパイルするには TeX Live（pdflatex）または tectonic をインストールしてください。",
-				"no_compiler_install_bundled_prompt": "このマシンで LaTeX コンパイラーが見つかりません。バンドルされた Tectonic コンパイラーをインストールしてください。Papyrus 独自のフォルダー内に保持される、検証済みの単一ダウンロード。",
-				"no_papers_yet": "まだペーパーがありません",
-				"none_found": "なし",
-				"paper": "ペーパー",
-				"paper_name": "ペーパー名",
-				"papers": "ペーパー",
-				"papyrus": "Papyrus",
-				"pdf": "PDF",
-				"pdf_missing_status": "コンパイル未実施",
-				"pdf_ready_status": "準備完了",
-				"rename_config_refused": "名前は保存されませんでした。Papyrus はこのペーパーの設定を変更できません。",
-				"rename_paper": "{{name}} の名前を変更",
-				"rename_paper_replaced": "一覧を読み込んだ後にこのペーパーが変更されました。一覧は最新の状態になりました。もう一度 Enter キーを押して名前を保存してください。",
-				"rename_title_rejected": "表示できる文字で名前を入力するか、欄を空にして {{name}} の表示に戻してください。",
-				"resize_document_panel": "ドキュメントパネルのサイズ変更",
-				"start_a_paper": "ペーパーを開始",
-				"start_a_paper_tip": "標準記事テンプレートから空のペーパーを作成するか、git リモートからクローンしてください。.tex ファイルがあるものなら何でも動作します。",
-				"verifying_compiler": "検証中…",
-				"your_papers": "ペーパー"
-			},
-			"preview": {
-				"compile_to_see_the_pdf": "PDF を表示するようコンパイルします。",
-				"download_pdf": "PDF をダウンロード",
-				"pdf_preview": "PDF プレビュー"
-			},
-			"workspace": {
-				"co_author": "共著者",
-				"co_author_conflict": "共著者がこのファイルを変更しました",
-				"co_author_conflict_discard": "変更を破棄して再度読み込む",
-				"co_author_conflict_discard_button": "変更を破棄",
-				"co_author_conflict_discard_confirm": "「{{file}}」への保存されていない変更を破棄して、共著者のバージョンを読み込みます。これは取り消せません。",
-				"co_author_conflict_discard_title": "保存されていない変更を破棄しますか？",
-				"commit_and_push": "コミット＆プッシュ",
-				"commit_message_prompt": "このコミットについて説明してください。ペーパー内のすべての変更をステージングします。",
-				"compile": "コンパイル",
-				"compiling": "コンパイル中…",
-				"context_not_attached": "次のメッセージでペーパーに言及すると、共著者が参照できます。 言及したら、この通知は閉じてかまいません。",
-				"context_notice_title": "このペーパーを共著者に共有できませんでした",
-				"cursor_position": "行 {{line}}、列 {{column}}",
-				"delete_file_confirm": "「{{file}}」を削除しますか？",
-				"download_pdf": "PDF をダウンロード",
-				"editing": "{{file}} を編集中",
-				"editing_unsaved": "{{file}} を編集中 — 未保存",
-				"error_count_other": "{{count}} 個のエラー",
-				"git_branch": "現在のブランチ",
-				"log": "ログ",
-				"main_document": "メインドキュメント",
-				"new_file_prompt": "新しいファイルに名前を付けてください。例: methods.tex",
-				"papers": "論文",
-				"pull": "プル",
-				"save_and_compile_hint": "Cmd+S (Windows と Linux では Ctrl+S) を押して保存およびコンパイルします。",
-				"session_title": "Papyrus: {{name}}",
-				"warning_count_other": "{{count}} 個の警告",
-				"word_count_other": "{{count}} 個の単語"
-			}
-		} },
+		apps: /* @__PURE__ */ JSON.parse("{\"papyrus\":{\"coAuthor\":{\"agent_panel\":\"Papyrus エージェント\",\"close_co_author_panel\":\"共著者パネルを閉じる\",\"close_panel\":\"パネルを閉じます。セッションは開いたままです\",\"co_author\":\"共著者\",\"co_author_chat\":\"共著者チャット\",\"no_co_author_session_for_this_paper_yet\":\"このペーパーの共著者セッションはまだありません。\",\"open_in_chat_page\":\"チャットページで開く\",\"start_a_session\":\"セッションを開始\",\"starting_session\":\"セッション開始中…\"},\"diagnostics\":{\"jump_to_line\":\"{{line}} 行目に移動\",\"line_short\":\"L{{line}}\",\"no_messages\":\"コンパイラーが何も報告していません。\",\"typesetting_hints_other\":\"{{count}} 件の植字ヒント\"},\"fileTree\":{\"delete_file\":\"{{file}} を削除\",\"files\":\"ファイル\",\"main\":\"メイン\",\"new_file\":\"新規ファイル\",\"no_source_files\":\"ソースファイルがありません。\"},\"manifest\":{\"configuration_1\":\"アプリから管理対象の Tectonic をインストールするか、tectonic または pdflatex を PATH に追加します。その後、論文を作成するか、非対話型の Git 認証情報を事前設定してリポジトリをクローンします。\",\"description\":\"LaTeX ペーパーエディターで、ライブ PDF プレビューと AI 共著者を備えています。スプリットペインエディターで執筆し、Cmd+S（Windows および Linux では Ctrl+S）を押して pdflatex または tectonic でコンパイルします。ソースの横でレンダリングされた PDF を読みます。コンパイルエラーはクリック可能なリストに解析され、問題のある行にジャンプします。任意の git リモートから既存のペーパーをクローンして、ツールバーからコミットしてプッシュします。共著者パネルは、ペーパーにスコープされた実際の Kiro Crew チャットセッションであるため、エージェントは LaTeX を読み取りして編集でき、PDF が更新されるのを見ることができます。\",\"display_name\":\"Papyrus\",\"highlight_1\":\"ライブ PDF プレビュー横のスプリットペイン LaTeX エディター\",\"highlight_2\":\"保存時にコンパイル（Cmd+S、または Windows および Linux では Ctrl+S）pdflatex または tectonic 経由、bibtex サイクルを実行します\",\"highlight_3\":\"TeX がインストールされていない場合は、Papyrus 独自のフォルダーに検証済み Tectonic コンパイラーをワンクリックでインストールします\",\"highlight_4\":\"コンパイラーのエラーと警告は、クリック可能なリストに解析され、その行にジャンプします\",\"highlight_5\":\"AI 共著者チャット、ペーパーにスコープ。見ている LaTeX を読み取りおよび編集します\",\"highlight_6\":\"任意の git リモートからペーパーをクローンして、ツールバーからコミット、プル、プッシュします\",\"highlight_7\":\"シェルエスケープなしでコンパイラーを実行するため、敵対的な .tex ファイルはコマンドを実行できません\",\"page_label\":\"Papyrus\",\"use_case_1\":\"コンパイル済み PDF と並べて LaTeX 論文を執筆し、ビルドエラーからソースへ移動し、論文専用エージェントと共同作業します。\"},\"page\":{\"actions\":\"操作\",\"clone\":\"クローン\",\"clone_url\":\"リポジトリー URL\",\"clone_url_placeholder\":\"git URL からクローン…\",\"cloning\":\"クローン中…\",\"compiled_count_label\":\"コンパイル済み\",\"compiler\":\"コンパイラー\",\"compiler_tip\":\"{{productName}} を実行しているマシンで見つかった LaTeX コンパイラー。Papyrus は pdflatex を優先し、tectonic にフォールバックします。\",\"create\":\"作成\",\"create_one_above_or_clone_an_existing_repository\":\"上記を作成するか、既存のリポジトリーをクローンしてください。\",\"delete_paper\":\"{{name}} を削除\",\"delete_paper_confirm\":\"「{{name}}」とそのすべてのファイルを削除しますか？これは取り消せません。\",\"delete\":\"削除\",\"downloading_compiler_progress\":\"ダウンロード中… {{done}} / {{total}}\",\"install_compiler\":\"コンパイラーをインストール\",\"installing_compiler\":\"インストール中…\",\"invalid_project_name\":\"ペーパー名はフォルダー名になるため、使用できるのは小文字のラテン文字（a–z）、数字（0–9）、ピリオド、ハイフン、アンダースコアのみです。先頭は英字か数字にし、64 文字以内にする必要があります。\",\"invalid_project_name_char\":\"「{{char}}」はペーパー名に使用できません。小文字の a–z、0–9、.\xA0-⁠\xA0_ を使用してください。\",\"invalid_project_name_letter\":\"「{{char}}」（{{script}}、{{code}}）はペーパー名に使用できません。小文字の a–z、0–9、.\xA0-⁠\xA0_ を使用してください。\",\"last_edited\":\"最終編集\",\"latex_papers_with_a_live_pdf_preview\":\"ライブ PDF プレビュー付き LaTeX ペーパー\",\"new_paper_name\":\"新規ペーパー名\",\"new_paper_name_placeholder\":\"ペーパーに名前を付けます…\",\"no_compiler_found_install_texlive_or_tectonic\":\"このマシンで LaTeX コンパイラーが見つかりません。コンパイルするには TeX Live（pdflatex）または tectonic をインストールしてください。\",\"no_compiler_install_bundled_prompt\":\"このマシンで LaTeX コンパイラーが見つかりません。バンドルされた Tectonic コンパイラーをインストールしてください。Papyrus 独自のフォルダー内に保持される、検証済みの単一ダウンロード。\",\"no_papers_yet\":\"まだペーパーがありません\",\"none_found\":\"なし\",\"paper\":\"ペーパー\",\"paper_name\":\"ペーパー名\",\"papers\":\"ペーパー\",\"papyrus\":\"Papyrus\",\"pdf\":\"PDF\",\"pdf_missing_status\":\"コンパイル未実施\",\"pdf_ready_status\":\"準備完了\",\"rename_config_refused\":\"名前は保存されませんでした。Papyrus はこのペーパーの設定を変更できません。\",\"rename_paper\":\"{{name}} の名前を変更\",\"rename_paper_replaced\":\"一覧を読み込んだ後にこのペーパーが変更されました。一覧は最新の状態になりました。もう一度 Enter キーを押して名前を保存してください。\",\"rename_title_rejected\":\"表示できる文字で名前を入力するか、欄を空にして {{name}} の表示に戻してください。\",\"resize_document_panel\":\"ドキュメントパネルのサイズ変更\",\"start_a_paper\":\"ペーパーを開始\",\"start_a_paper_tip\":\"標準記事テンプレートから空のペーパーを作成するか、git リモートからクローンしてください。.tex ファイルがあるものなら何でも動作します。\",\"verifying_compiler\":\"検証中…\",\"your_papers\":\"ペーパー\"},\"preview\":{\"compile_to_see_the_pdf\":\"PDF を表示するようコンパイルします。\",\"download_pdf\":\"PDF をダウンロード\",\"pdf_preview\":\"PDF プレビュー\"},\"workspace\":{\"co_author\":\"共著者\",\"co_author_conflict\":\"共著者がこのファイルを変更しました\",\"co_author_conflict_discard\":\"変更を破棄して再度読み込む\",\"co_author_conflict_discard_button\":\"変更を破棄\",\"co_author_conflict_discard_confirm\":\"「{{file}}」への保存されていない変更を破棄して、共著者のバージョンを読み込みます。これは取り消せません。\",\"co_author_conflict_discard_title\":\"保存されていない変更を破棄しますか？\",\"commit_and_push\":\"コミット＆プッシュ\",\"commit_message_prompt\":\"このコミットについて説明してください。ペーパー内のすべての変更をステージングします。\",\"compile\":\"コンパイル\",\"compiling\":\"コンパイル中…\",\"agent_notice_title\":\"組み込みのエージェントで開きました\",\"agent_not_used\":\"このチャットではエージェント「{{name}}」を使用できませんでした。\",\"context_not_attached\":\"次のメッセージでペーパーに言及すると、共著者が参照できます。 言及したら、この通知は閉じてかまいません。\",\"context_notice_title\":\"このペーパーを共著者に共有できませんでした\",\"cursor_position\":\"行 {{line}}、列 {{column}}\",\"delete_file_confirm\":\"「{{file}}」を削除しますか？\",\"download_pdf\":\"PDF をダウンロード\",\"editing\":\"{{file}} を編集中\",\"editing_unsaved\":\"{{file}} を編集中 — 未保存\",\"error_count_other\":\"{{count}} 個のエラー\",\"git_branch\":\"現在のブランチ\",\"log\":\"ログ\",\"main_document\":\"メインドキュメント\",\"new_file_prompt\":\"新しいファイルに名前を付けてください。例: methods.tex\",\"papers\":\"論文\",\"pull\":\"プル\",\"save_and_compile_hint\":\"Cmd+S (Windows と Linux では Ctrl+S) を押して保存およびコンパイルします。\",\"session_title\":\"Papyrus: {{name}}\",\"warning_count_other\":\"{{count}} 個の警告\",\"word_count_other\":\"{{count}} 個の単語\"},\"settings\":{\"papyrus_agent\":\"Papyrus エージェント\",\"papyrus_agent_tip\":\"ペーパーの横に開くエージェントです。「組み込み」は、既定のエージェントに Papyrus の執筆スキルを加えて使います。ほかの選択肢はこのコンピューターにインストールされているエージェントで、それぞれ独自のプロンプトとスキルを持ちます。\",\"builtin\":\"組み込み（Papyrus スキル）\",\"agent_missing_option\":\"{{name}}（未インストール）\",\"no_agents\":\"このコンピューターにはほかのエージェントがインストールされていません。~/.kiro/agents/ に追加したエージェントがこのリストに表示されます。\",\"uses_agent\":\"ペーパーの横にエージェント「{{name}}」が開きます。\",\"agent_not_installed\":\"エージェント「{{name}}」はこのコンピューターにインストールされていないため、ペーパーの横には組み込みのエージェントが開きます。\",\"new_chats_only\":\"この選択は新しいペーパーチャットに適用され、すでにチャットがあるペーパーではそのチャットのエージェントが維持されます。\",\"choice_needs_update\":\"別のエージェントを選ぶには Kiro Crew を更新してください。このバージョンでは常に組み込みのエージェントが開きます。\"}}}"),
 		components: {
 			"confirmDialog": { "cancel": "キャンセル" },
 			"resizeHandle": { "drag_to_resize": "ドラッグしてサイズを変更" }
@@ -1229,6 +1183,8 @@ var CATALOGS = {
 				"commit_message_prompt": "이 커밋을 설명하세요. 논문의 모든 변경 사항을 스테이징합니다.",
 				"compile": "컴파일",
 				"compiling": "컴파일 중…",
+				"agent_notice_title": "기본 제공 에이전트로 열림",
+				"agent_not_used": "이 채팅에 ‘{{name}}’ 에이전트를 사용할 수 없었습니다.",
 				"context_not_attached": "다음 메시지에서 논문을 언급하면 공동 저자가 볼 수 있습니다. 언급한 뒤에는 이 알림을 닫아도 됩니다.",
 				"context_notice_title": "이 논문을 공동 저자와 공유할 수 없었습니다",
 				"cursor_position": "{{line}}행, {{column}}열",
@@ -1247,6 +1203,17 @@ var CATALOGS = {
 				"session_title": "Papyrus: {{name}}",
 				"warning_count_other": "경고 {{count}}개",
 				"word_count_other": "단어 {{count}}개"
+			},
+			"settings": {
+				"papyrus_agent": "Papyrus 에이전트",
+				"papyrus_agent_tip": "논문 옆에 열리는 에이전트입니다. 기본 제공은 기본 에이전트에 Papyrus 글쓰기 스킬을 더해 사용합니다. 다른 선택 항목은 이 컴퓨터에 설치된 에이전트이며, 각각 고유한 프롬프트와 스킬을 가지고 있습니다.",
+				"builtin": "기본 제공(Papyrus 스킬)",
+				"agent_missing_option": "{{name}}(설치되지 않음)",
+				"no_agents": "이 컴퓨터에 설치된 다른 에이전트가 없습니다. ~/.kiro/agents/에 추가한 에이전트가 이 목록에 표시됩니다.",
+				"uses_agent": "논문 옆에 ‘{{name}}’ 에이전트가 열립니다.",
+				"agent_not_installed": "‘{{name}}’ 에이전트가 이 컴퓨터에 설치되어 있지 않아 논문 옆에 기본 제공 에이전트가 열립니다.",
+				"new_chats_only": "이 선택은 새 논문 채팅에 적용되며, 이미 채팅이 있는 논문은 그 채팅의 에이전트를 유지합니다.",
+				"choice_needs_update": "다른 에이전트를 선택하려면 Kiro Crew를 업데이트하세요. 이 버전은 항상 기본 제공 에이전트를 엽니다."
 			}
 		} },
 		components: {
@@ -1367,6 +1334,8 @@ var CATALOGS = {
 				"commit_message_prompt": "Descreve esta confirmação. Inclui todas as alterações do artigo.",
 				"compile": "Compilar",
 				"compiling": "A compilar…",
+				"agent_notice_title": "Aberto com o agente integrado",
+				"agent_not_used": "Não foi possível usar o agente “{{name}}” neste chat.",
 				"context_not_attached": "Mencione o artigo na próxima mensagem para que o coautor possa vê-lo. Você pode fechar este aviso após a menção.",
 				"context_notice_title": "Não foi possível compartilhar este artigo com o coautor",
 				"cursor_position": "Lin. {{line}}, col. {{column}}",
@@ -1391,6 +1360,17 @@ var CATALOGS = {
 				"word_count_many": "{{count}} palavras",
 				"word_count_one": "{{count}} palavra",
 				"word_count_other": "{{count}} palavras"
+			},
+			"settings": {
+				"papyrus_agent": "Agente do Papyrus",
+				"papyrus_agent_tip": "O agente que abre ao lado do seu artigo. Integrado usa o seu agente padrão com as habilidades de escrita do Papyrus. As outras opções são os agentes instalados neste computador, cada um com o seu próprio prompt e as suas próprias habilidades.",
+				"builtin": "Integrado (habilidades do Papyrus)",
+				"agent_missing_option": "{{name}} (não instalado)",
+				"no_agents": "Nenhum outro agente está instalado neste computador. Os agentes adicionados a ~/.kiro/agents/ aparecem nesta lista.",
+				"uses_agent": "O agente “{{name}}” abre ao lado do seu artigo.",
+				"agent_not_installed": "Nenhum agente chamado “{{name}}” está instalado neste computador, por isso o agente integrado abre ao lado do seu artigo.",
+				"new_chats_only": "Os novos chats de artigos usam esta opção; um artigo que já tem um chat mantém o agente desse chat.",
+				"choice_needs_update": "Atualize o Kiro Crew para escolher outro agente; esta versão abre sempre o integrado."
 			}
 		} },
 		components: {
@@ -1409,7 +1389,7 @@ var CATALOGS = {
 		} }
 	},
 	ru: {
-		apps: /* @__PURE__ */ JSON.parse("{\"papyrus\":{\"coAuthor\":{\"agent_panel\":\"Агент Papyrus\",\"close_co_author_panel\":\"Закрыть панель соавтора\",\"close_panel\":\"Закрыть панель — сессия останется открытой\",\"co_author\":\"Соавтор\",\"co_author_chat\":\"Чат с соавтором\",\"no_co_author_session_for_this_paper_yet\":\"Для этой статьи пока нет сессии соавтора.\",\"open_in_chat_page\":\"Открыть на странице чата\",\"start_a_session\":\"Начать сессию\",\"starting_session\":\"Запуск сессии…\"},\"diagnostics\":{\"jump_to_line\":\"Перейти к строке {{line}}\",\"line_short\":\"стр. {{line}}\",\"no_messages\":\"Компилятор ничего не сообщил.\",\"typesetting_hints_few\":\"{{count}} замечания по вёрстке\",\"typesetting_hints_many\":\"{{count}} замечаний по вёрстке\",\"typesetting_hints_one\":\"{{count}} замечание по вёрстке\",\"typesetting_hints_other\":\"{{count}} замечания по вёрстке\"},\"fileTree\":{\"delete_file\":\"Удалить {{file}}\",\"files\":\"Файлы\",\"main\":\"Главный\",\"new_file\":\"Новый файл\",\"no_source_files\":\"Нет исходных файлов.\"},\"manifest\":{\"configuration_1\":\"Установите управляемый Tectonic из приложения либо добавьте tectonic или pdflatex в PATH, затем создайте документ или клонируйте репозиторий с заранее настроенными неинтерактивными учётными данными Git.\",\"description\":\"Редактор статей на LaTeX с живым предпросмотром PDF и соавтором на базе ИИ. Пиши в редакторе с двумя областями, нажимай Cmd+S (Ctrl+S на Windows и Linux), чтобы собрать документ через pdflatex или tectonic, и читай готовый PDF рядом с исходником. Ошибки сборки разбираются в кликабельный список, который переходит к нужной строке. Склонируй готовую статью с любого удалённого репозитория git, а потом делай коммит и push с панели инструментов. Панель соавтора — это настоящая сессия чата Kiro Crew, привязанная к статье, поэтому агент может читать и править твой LaTeX, пока ты смотришь, как обновляется PDF.\",\"display_name\":\"Papyrus\",\"highlight_1\":\"Редактор LaTeX с двумя областями и живым предпросмотром PDF рядом\",\"highlight_2\":\"Сборка при сохранении (Cmd+S или Ctrl+S на Windows и Linux) через pdflatex или tectonic, цикл bibtex прогоняется за тебя\",\"highlight_3\":\"Нет TeX? Один клик — и проверенный компилятор Tectonic ставится в собственную папку Papyrus\",\"highlight_4\":\"Ошибки и предупреждения компилятора разбираются в кликабельный список с переходом к строке\",\"highlight_5\":\"Чат с соавтором на базе ИИ привязан к статье — он читает и правит тот LaTeX, который у тебя на экране\",\"highlight_6\":\"Склонируй статью с любого удалённого репозитория git, а затем делай коммит, pull и push с панели инструментов\",\"highlight_7\":\"Компилятор никогда не запускается с shell escape, поэтому враждебный файл .tex не сможет выполнить команды\",\"page_label\":\"Papyrus\",\"use_case_1\":\"Пишите LaTeX-документ рядом с готовым PDF, переходите от ошибок сборки к исходному коду и работайте с агентом, ограниченным этим документом.\"},\"page\":{\"actions\":\"Действия\",\"clone\":\"Клонировать\",\"clone_url\":\"URL репозитория\",\"clone_url_placeholder\":\"Клонировать по git-адресу…\",\"cloning\":\"Клонирование…\",\"compiled_count_label\":\"Скомпилировано\",\"compiler\":\"Компилятор\",\"compiler_tip\":\"Компилятор LaTeX, найденный на машине с {{productName}}. Papyrus предпочитает pdflatex, а при его отсутствии использует tectonic.\",\"create\":\"Создать\",\"create_one_above_or_clone_an_existing_repository\":\"Создайте статью выше или клонируйте существующий репозиторий.\",\"delete_paper\":\"Удалить {{name}}\",\"delete_paper_confirm\":\"Удалить «{{name}}» и все её файлы? Это действие нельзя отменить.\",\"delete\":\"Удалить\",\"downloading_compiler_progress\":\"Загрузка… {{done}} из {{total}}\",\"install_compiler\":\"Установить компилятор\",\"installing_compiler\":\"Установка…\",\"invalid_project_name\":\"Названия статей становятся именами папок, поэтому в них можно использовать только строчные латинские буквы (a–z), цифры (0–9), точки, дефисы и подчёркивания. Название должно начинаться с буквы или цифры и содержать не более 64 символов.\",\"invalid_project_name_char\":\"«{{char}}» нельзя использовать в названии статьи. Используй строчные буквы a–z, 0–9, .\xA0-⁠\xA0_\",\"invalid_project_name_letter\":\"«{{char}}» ({{script}}, {{code}}) нельзя использовать в названии статьи. Используй строчные буквы a–z, 0–9, .\xA0-⁠\xA0_\",\"last_edited\":\"Последнее изменение\",\"latex_papers_with_a_live_pdf_preview\":\"Статьи на LaTeX с живым предпросмотром PDF\",\"new_paper_name\":\"Название новой статьи\",\"new_paper_name_placeholder\":\"Назовите статью…\",\"no_compiler_found_install_texlive_or_tectonic\":\"На этой машине не найден компилятор LaTeX. Установите TeX Live (pdflatex) или tectonic, чтобы компилировать.\",\"no_compiler_install_bundled_prompt\":\"На этой машине не найден компилятор LaTeX. Установите входящий в комплект компилятор Tectonic — одна проверенная загрузка, которая остаётся в собственной папке Papyrus.\",\"no_papers_yet\":\"Статей пока нет\",\"none_found\":\"Нет\",\"paper\":\"Статья\",\"paper_name\":\"Название статьи\",\"papers\":\"Статьи\",\"papyrus\":\"Papyrus\",\"pdf\":\"PDF\",\"pdf_missing_status\":\"Не скомпилировано\",\"pdf_ready_status\":\"Готово\",\"rename_config_refused\":\"Название не сохранено: Papyrus не может изменить настройки этой статьи.\",\"rename_paper\":\"Переименовать {{name}}\",\"rename_paper_replaced\":\"Статья изменилась после загрузки списка. Список уже обновлён; нажми Enter, чтобы сохранить название ещё раз.\",\"rename_title_rejected\":\"Введи название с видимыми символами или очисти поле, чтобы снова показывать {{name}}.\",\"resize_document_panel\":\"Изменить размер панели документа\",\"start_a_paper\":\"Начать статью\",\"start_a_paper_tip\":\"Создайте пустую статью по стандартному шаблону article или клонируйте её с git-удалённого репозитория — подойдёт любой, где есть файл .tex.\",\"verifying_compiler\":\"Проверка…\",\"your_papers\":\"Ваши статьи\"},\"preview\":{\"compile_to_see_the_pdf\":\"Скомпилируйте, чтобы увидеть PDF.\",\"download_pdf\":\"Скачать PDF\",\"pdf_preview\":\"Предпросмотр PDF\"},\"workspace\":{\"co_author\":\"Соавтор\",\"co_author_conflict\":\"Соавтор изменил этот файл\",\"co_author_conflict_discard\":\"Отбросить мои изменения и перезагрузить\",\"co_author_conflict_discard_button\":\"Отбросить изменения\",\"co_author_conflict_discard_confirm\":\"Отбрасывает несохранённые изменения в «{{file}}» и загружает версию соавтора. Это действие нельзя отменить.\",\"co_author_conflict_discard_title\":\"Отбросить несохранённые изменения?\",\"commit_and_push\":\"Зафиксировать и отправить\",\"commit_message_prompt\":\"Опишите этот коммит. В него войдут все изменения статьи.\",\"compile\":\"Скомпилировать\",\"compiling\":\"Компиляция…\",\"context_not_attached\":\"Упомяни статью в следующем сообщении, чтобы соавтор увидел её. Это уведомление можно закрыть после упоминания.\",\"context_notice_title\":\"Не удалось передать эту статью соавтору\",\"cursor_position\":\"Стр. {{line}}, стлб. {{column}}\",\"delete_file_confirm\":\"Удалить «{{file}}»?\",\"download_pdf\":\"Скачать PDF\",\"editing\":\"Редактируется {{file}}\",\"editing_unsaved\":\"Редактируется {{file}} — не сохранено\",\"error_count_few\":\"{{count}} ошибки\",\"error_count_many\":\"{{count}} ошибок\",\"error_count_one\":\"{{count}} ошибка\",\"error_count_other\":\"{{count}} ошибки\",\"git_branch\":\"Текущая ветка\",\"log\":\"Журнал\",\"main_document\":\"Главный документ\",\"new_file_prompt\":\"Назовите новый файл, например methods.tex\",\"papers\":\"Статьи\",\"pull\":\"Забрать\",\"save_and_compile_hint\":\"Нажмите Cmd+S (Ctrl+S в Windows и Linux), чтобы сохранить и скомпилировать.\",\"session_title\":\"Papyrus: {{name}}\",\"warning_count_few\":\"{{count}} предупреждения\",\"warning_count_many\":\"{{count}} предупреждений\",\"warning_count_one\":\"{{count}} предупреждение\",\"warning_count_other\":\"{{count}} предупреждения\",\"word_count_few\":\"{{count}} слова\",\"word_count_many\":\"{{count}} слов\",\"word_count_one\":\"{{count}} слово\",\"word_count_other\":\"{{count}} слова\"}}}"),
+		apps: /* @__PURE__ */ JSON.parse("{\"papyrus\":{\"coAuthor\":{\"agent_panel\":\"Агент Papyrus\",\"close_co_author_panel\":\"Закрыть панель соавтора\",\"close_panel\":\"Закрыть панель — сессия останется открытой\",\"co_author\":\"Соавтор\",\"co_author_chat\":\"Чат с соавтором\",\"no_co_author_session_for_this_paper_yet\":\"Для этой статьи пока нет сессии соавтора.\",\"open_in_chat_page\":\"Открыть на странице чата\",\"start_a_session\":\"Начать сессию\",\"starting_session\":\"Запуск сессии…\"},\"diagnostics\":{\"jump_to_line\":\"Перейти к строке {{line}}\",\"line_short\":\"стр. {{line}}\",\"no_messages\":\"Компилятор ничего не сообщил.\",\"typesetting_hints_few\":\"{{count}} замечания по вёрстке\",\"typesetting_hints_many\":\"{{count}} замечаний по вёрстке\",\"typesetting_hints_one\":\"{{count}} замечание по вёрстке\",\"typesetting_hints_other\":\"{{count}} замечания по вёрстке\"},\"fileTree\":{\"delete_file\":\"Удалить {{file}}\",\"files\":\"Файлы\",\"main\":\"Главный\",\"new_file\":\"Новый файл\",\"no_source_files\":\"Нет исходных файлов.\"},\"manifest\":{\"configuration_1\":\"Установите управляемый Tectonic из приложения либо добавьте tectonic или pdflatex в PATH, затем создайте документ или клонируйте репозиторий с заранее настроенными неинтерактивными учётными данными Git.\",\"description\":\"Редактор статей на LaTeX с живым предпросмотром PDF и соавтором на базе ИИ. Пиши в редакторе с двумя областями, нажимай Cmd+S (Ctrl+S на Windows и Linux), чтобы собрать документ через pdflatex или tectonic, и читай готовый PDF рядом с исходником. Ошибки сборки разбираются в кликабельный список, который переходит к нужной строке. Склонируй готовую статью с любого удалённого репозитория git, а потом делай коммит и push с панели инструментов. Панель соавтора — это настоящая сессия чата Kiro Crew, привязанная к статье, поэтому агент может читать и править твой LaTeX, пока ты смотришь, как обновляется PDF.\",\"display_name\":\"Papyrus\",\"highlight_1\":\"Редактор LaTeX с двумя областями и живым предпросмотром PDF рядом\",\"highlight_2\":\"Сборка при сохранении (Cmd+S или Ctrl+S на Windows и Linux) через pdflatex или tectonic, цикл bibtex прогоняется за тебя\",\"highlight_3\":\"Нет TeX? Один клик — и проверенный компилятор Tectonic ставится в собственную папку Papyrus\",\"highlight_4\":\"Ошибки и предупреждения компилятора разбираются в кликабельный список с переходом к строке\",\"highlight_5\":\"Чат с соавтором на базе ИИ привязан к статье — он читает и правит тот LaTeX, который у тебя на экране\",\"highlight_6\":\"Склонируй статью с любого удалённого репозитория git, а затем делай коммит, pull и push с панели инструментов\",\"highlight_7\":\"Компилятор никогда не запускается с shell escape, поэтому враждебный файл .tex не сможет выполнить команды\",\"page_label\":\"Papyrus\",\"use_case_1\":\"Пишите LaTeX-документ рядом с готовым PDF, переходите от ошибок сборки к исходному коду и работайте с агентом, ограниченным этим документом.\"},\"page\":{\"actions\":\"Действия\",\"clone\":\"Клонировать\",\"clone_url\":\"URL репозитория\",\"clone_url_placeholder\":\"Клонировать по git-адресу…\",\"cloning\":\"Клонирование…\",\"compiled_count_label\":\"Скомпилировано\",\"compiler\":\"Компилятор\",\"compiler_tip\":\"Компилятор LaTeX, найденный на машине с {{productName}}. Papyrus предпочитает pdflatex, а при его отсутствии использует tectonic.\",\"create\":\"Создать\",\"create_one_above_or_clone_an_existing_repository\":\"Создайте статью выше или клонируйте существующий репозиторий.\",\"delete_paper\":\"Удалить {{name}}\",\"delete_paper_confirm\":\"Удалить «{{name}}» и все её файлы? Это действие нельзя отменить.\",\"delete\":\"Удалить\",\"downloading_compiler_progress\":\"Загрузка… {{done}} из {{total}}\",\"install_compiler\":\"Установить компилятор\",\"installing_compiler\":\"Установка…\",\"invalid_project_name\":\"Названия статей становятся именами папок, поэтому в них можно использовать только строчные латинские буквы (a–z), цифры (0–9), точки, дефисы и подчёркивания. Название должно начинаться с буквы или цифры и содержать не более 64 символов.\",\"invalid_project_name_char\":\"«{{char}}» нельзя использовать в названии статьи. Используй строчные буквы a–z, 0–9, .\xA0-⁠\xA0_\",\"invalid_project_name_letter\":\"«{{char}}» ({{script}}, {{code}}) нельзя использовать в названии статьи. Используй строчные буквы a–z, 0–9, .\xA0-⁠\xA0_\",\"last_edited\":\"Последнее изменение\",\"latex_papers_with_a_live_pdf_preview\":\"Статьи на LaTeX с живым предпросмотром PDF\",\"new_paper_name\":\"Название новой статьи\",\"new_paper_name_placeholder\":\"Назовите статью…\",\"no_compiler_found_install_texlive_or_tectonic\":\"На этой машине не найден компилятор LaTeX. Установите TeX Live (pdflatex) или tectonic, чтобы компилировать.\",\"no_compiler_install_bundled_prompt\":\"На этой машине не найден компилятор LaTeX. Установите входящий в комплект компилятор Tectonic — одна проверенная загрузка, которая остаётся в собственной папке Papyrus.\",\"no_papers_yet\":\"Статей пока нет\",\"none_found\":\"Нет\",\"paper\":\"Статья\",\"paper_name\":\"Название статьи\",\"papers\":\"Статьи\",\"papyrus\":\"Papyrus\",\"pdf\":\"PDF\",\"pdf_missing_status\":\"Не скомпилировано\",\"pdf_ready_status\":\"Готово\",\"rename_config_refused\":\"Название не сохранено: Papyrus не может изменить настройки этой статьи.\",\"rename_paper\":\"Переименовать {{name}}\",\"rename_paper_replaced\":\"Статья изменилась после загрузки списка. Список уже обновлён; нажми Enter, чтобы сохранить название ещё раз.\",\"rename_title_rejected\":\"Введи название с видимыми символами или очисти поле, чтобы снова показывать {{name}}.\",\"resize_document_panel\":\"Изменить размер панели документа\",\"start_a_paper\":\"Начать статью\",\"start_a_paper_tip\":\"Создайте пустую статью по стандартному шаблону article или клонируйте её с git-удалённого репозитория — подойдёт любой, где есть файл .tex.\",\"verifying_compiler\":\"Проверка…\",\"your_papers\":\"Ваши статьи\"},\"preview\":{\"compile_to_see_the_pdf\":\"Скомпилируйте, чтобы увидеть PDF.\",\"download_pdf\":\"Скачать PDF\",\"pdf_preview\":\"Предпросмотр PDF\"},\"workspace\":{\"co_author\":\"Соавтор\",\"co_author_conflict\":\"Соавтор изменил этот файл\",\"co_author_conflict_discard\":\"Отбросить мои изменения и перезагрузить\",\"co_author_conflict_discard_button\":\"Отбросить изменения\",\"co_author_conflict_discard_confirm\":\"Отбрасывает несохранённые изменения в «{{file}}» и загружает версию соавтора. Это действие нельзя отменить.\",\"co_author_conflict_discard_title\":\"Отбросить несохранённые изменения?\",\"commit_and_push\":\"Зафиксировать и отправить\",\"commit_message_prompt\":\"Опишите этот коммит. В него войдут все изменения статьи.\",\"compile\":\"Скомпилировать\",\"compiling\":\"Компиляция…\",\"agent_notice_title\":\"Открыто со встроенным агентом\",\"agent_not_used\":\"Не удалось использовать агента «{{name}}» в этом чате.\",\"context_not_attached\":\"Упомяни статью в следующем сообщении, чтобы соавтор увидел её. Это уведомление можно закрыть после упоминания.\",\"context_notice_title\":\"Не удалось передать эту статью соавтору\",\"cursor_position\":\"Стр. {{line}}, стлб. {{column}}\",\"delete_file_confirm\":\"Удалить «{{file}}»?\",\"download_pdf\":\"Скачать PDF\",\"editing\":\"Редактируется {{file}}\",\"editing_unsaved\":\"Редактируется {{file}} — не сохранено\",\"error_count_few\":\"{{count}} ошибки\",\"error_count_many\":\"{{count}} ошибок\",\"error_count_one\":\"{{count}} ошибка\",\"error_count_other\":\"{{count}} ошибки\",\"git_branch\":\"Текущая ветка\",\"log\":\"Журнал\",\"main_document\":\"Главный документ\",\"new_file_prompt\":\"Назовите новый файл, например methods.tex\",\"papers\":\"Статьи\",\"pull\":\"Забрать\",\"save_and_compile_hint\":\"Нажмите Cmd+S (Ctrl+S в Windows и Linux), чтобы сохранить и скомпилировать.\",\"session_title\":\"Papyrus: {{name}}\",\"warning_count_few\":\"{{count}} предупреждения\",\"warning_count_many\":\"{{count}} предупреждений\",\"warning_count_one\":\"{{count}} предупреждение\",\"warning_count_other\":\"{{count}} предупреждения\",\"word_count_few\":\"{{count}} слова\",\"word_count_many\":\"{{count}} слов\",\"word_count_one\":\"{{count}} слово\",\"word_count_other\":\"{{count}} слова\"},\"settings\":{\"papyrus_agent\":\"Агент Papyrus\",\"papyrus_agent_tip\":\"Агент, который открывается рядом со статьёй. Встроенный вариант использует твоего агента по умолчанию с навыками письма Papyrus. Остальные варианты — агенты, установленные на этом компьютере, каждый со своим промптом и навыками.\",\"builtin\":\"Встроенный (навыки Papyrus)\",\"agent_missing_option\":\"{{name}} (не установлен)\",\"no_agents\":\"Других агентов на этом компьютере нет. Агенты, добавленные в ~/.kiro/agents/, появятся в этом списке.\",\"uses_agent\":\"Рядом со статьёй открывается агент «{{name}}».\",\"agent_not_installed\":\"Агент «{{name}}» не установлен на этом компьютере, поэтому рядом со статьёй открывается встроенный агент.\",\"new_chats_only\":\"Этот выбор действует для новых чатов; если у статьи уже есть чат, его агент не меняется.\",\"choice_needs_update\":\"Обнови Kiro Crew, чтобы выбрать другого агента: эта версия всегда открывает встроенного.\"}}}"),
 		components: {
 			"confirmDialog": { "cancel": "Отмена" },
 			"resizeHandle": { "drag_to_resize": "Потяните, чтобы изменить размер" }
@@ -1526,6 +1506,8 @@ var CATALOGS = {
 				"commit_message_prompt": "描述此次提交。它将包含论文中的所有更改。",
 				"compile": "编译",
 				"compiling": "正在编译……",
+				"agent_notice_title": "已使用内置代理打开",
+				"agent_not_used": "此对话无法使用代理“{{name}}”。",
 				"context_not_attached": "请在下一条消息中提及这篇论文，以便合著者可以看到它。 提及后即可关闭此提示。",
 				"context_notice_title": "无法将这篇论文共享给合著者",
 				"cursor_position": "第 {{line}} 行，第 {{column}} 列",
@@ -1544,6 +1526,17 @@ var CATALOGS = {
 				"session_title": "Papyrus：{{name}}",
 				"warning_count_other": "{{count}} 个警告",
 				"word_count_other": "{{count}} 个词"
+			},
+			"settings": {
+				"papyrus_agent": "Papyrus 代理",
+				"papyrus_agent_tip": "在论文旁边打开的代理。“内置”使用你的默认代理和 Papyrus 的写作技能。其他选项是这台电脑上安装的代理，每个都有自己的提示词和技能。",
+				"builtin": "内置（Papyrus 技能）",
+				"agent_missing_option": "{{name}}（未安装）",
+				"no_agents": "这台电脑上没有安装其他代理。添加到 ~/.kiro/agents/ 的代理会出现在此列表中。",
+				"uses_agent": "代理“{{name}}”会在论文旁边打开。",
+				"agent_not_installed": "这台电脑上没有安装名为“{{name}}”的代理，因此论文旁边会打开内置代理。",
+				"new_chats_only": "此选择用于新的论文对话；已有对话的论文会保留该对话的代理。",
+				"choice_needs_update": "请更新 Kiro Crew 以选择其他代理；此版本始终打开内置代理。"
 			}
 		} },
 		components: {
@@ -1855,15 +1848,17 @@ var READ_BEFORE_WRITE_INSTRUCTION = "Read a file before you change it — the au
 /**
 * The context lines handed to the writing assistant on session start.
 *
-* The agent needs the project name and the main document; the bundled
-* `papyrus-writing` skill supplies everything else (where projects live, how to
-* compile, the style rules).
+* The agent needs the project name and the main document. On the built-in agent
+* the bundled `papyrus-writing` skill supplies everything else (where projects
+* live, how to compile, the style rules). An agent the person chose
+* (`ownAgent`) brings its own prompt and skills, so it is not told which skills
+* to load.
 */
-function companionContextLines(project, mainFile) {
+function companionContextLines(project, mainFile, ownAgent = false) {
 	return [
 		`You are the writing assistant for the Papyrus paper "${project}".`,
 		`The main document is ${mainFile || "main.tex"}.`,
-		LOAD_SKILL_INSTRUCTION,
+		...ownAgent ? [] : [LOAD_SKILL_INSTRUCTION],
 		READ_BEFORE_WRITE_INSTRUCTION
 	];
 }
@@ -1958,6 +1953,8 @@ function refusedLetterParams(char) {
 var LAST_PROJECT_KEY = "kc:papyrus:project";
 /** React Query key for the paper list. */
 var PROJECTS_QUERY_KEY = ["papyrus", "projects"];
+/** The app-wide settings (`GET /settings`), shared by the paper list and the editor. */
+var SETTINGS_QUERY_KEY = ["papyrus", "settings"];
 /**
 * React Query key for ONE paper's detail.
 *
@@ -2583,6 +2580,101 @@ function ResizeHandle({ handleProps, label, onNudge, value, min, max, inset = 0,
 		})
 	});
 }
+// src/PapyrusAgentCard.tsx
+/**
+* PapyrusAgentCard — the paper list's setting for which agent opens beside a
+* paper.
+*
+* "Built-in" (the default) is the person's default agent with the `papyrus-*`
+* skills this app ships. The other choices are the kiro agents installed on this
+* computer, as Kiro Crew lists them (`installed_agents`); there is no free-text
+* name, and the backend refuses to save any other. The choice is app-wide and
+* lives in the backend (`GET`/`PUT /settings`), which also says whether the saved
+* agent is still installed: the gateway would otherwise answer with the default
+* agent for a name it cannot find, without a word, so the card says so instead.
+*
+* In the panel beside the PDF a paper keeps one chat, and a chat keeps the agent it
+* was created on, so there the card says the choice is for new chats. On a Kiro Crew
+* that cannot open a chosen agent (`agent_choice` false) it offers only the built-in
+* one and says why.
+*/
+/** The dropdown value of the built-in agent. A `:` is never in an agent name, so
+*  no installed agent can take this value. */
+var BUILTIN_OPTION = ":builtin";
+/** The dropdown value for what is saved: the agent's name, or the built-in one. */
+function savedOption(saved) {
+	return saved.agent_choice !== false && saved.agent === "custom" && saved.custom_agent ? saved.custom_agent : BUILTIN_OPTION;
+}
+function PapyrusAgentCard({ onError }) {
+	const queryClient = useQueryClient();
+	const saved = useQuery({
+		queryKey: SETTINGS_QUERY_KEY,
+		queryFn: () => papyrusApi.getSettings()
+	}).data;
+	const [selected, setSelected] = useState(BUILTIN_OPTION);
+	useEffect(() => {
+		if (saved) setSelected(savedOption(saved));
+	}, [saved]);
+	const saveMutation = useMutation({
+		mutationFn: (option) => option === ":builtin" ? papyrusApi.setPapyrusAgent("builtin") : papyrusApi.setPapyrusAgent("custom", option),
+		onSuccess: (next) => queryClient.setQueryData(SETTINGS_QUERY_KEY, next),
+		onError: (err) => {
+			if (saved) setSelected(savedOption(saved));
+			queryClient.invalidateQueries({ queryKey: SETTINGS_QUERY_KEY });
+			onError(err.message);
+		}
+	});
+	const onChange = (value) => {
+		setSelected(value);
+		if (!saved || value !== savedOption(saved)) saveMutation.mutate(value);
+	};
+	const installed = Array.isArray(saved?.installed_agents) ? saved.installed_agents : [];
+	const noChoice = saved?.agent_choice === false;
+	const usingCustom = !noChoice && saved?.agent === "custom" && Boolean(saved.custom_agent);
+	const missing = usingCustom && saved && !saved.custom_agent_installed ? saved.custom_agent : "";
+	const options = [
+		BUILTIN_OPTION,
+		...installed,
+		...missing && !installed.includes(missing) ? [missing] : []
+	];
+	const optionLabels = options.map((option) => option === ":builtin" ? i18nT("apps.papyrus.settings.builtin") : option === missing ? i18nT("apps.papyrus.settings.agent_missing_option", { name: option }) : option);
+	return /* @__PURE__ */ jsxs(Card, { children: [
+		/* @__PURE__ */ jsxs(CardTitle, { children: [i18nT("apps.papyrus.settings.papyrus_agent"), /* @__PURE__ */ jsx(InfoTip, { text: i18nT("apps.papyrus.settings.papyrus_agent_tip") })] }),
+		/* @__PURE__ */ jsx(Select, {
+			"aria-label": i18nT("apps.papyrus.settings.papyrus_agent"),
+			options,
+			optionLabels,
+			value: selected,
+			onChange,
+			disabled: !saved || noChoice || saveMutation.isPending
+		}),
+		noChoice && /* @__PURE__ */ jsx("div", {
+			className: "mt-2 text-[13px] text-muted",
+			"data-testid": "papyrus-agent-hint",
+			children: i18nT("apps.papyrus.settings.choice_needs_update")
+		}),
+		saved && !noChoice && installed.length === 0 && !missing && /* @__PURE__ */ jsx("div", {
+			className: "mt-2 text-[13px] text-muted",
+			"data-testid": "papyrus-agent-hint",
+			children: i18nT("apps.papyrus.settings.no_agents")
+		}),
+		usingCustom && saved && (saved.custom_agent_installed ? !ChatEmbed && /* @__PURE__ */ jsx("div", {
+			className: "mt-2 text-[13px] text-muted",
+			"data-testid": "papyrus-agent-status",
+			children: i18nT("apps.papyrus.settings.uses_agent", { name: saved.custom_agent })
+		}) : /* @__PURE__ */ jsxs("div", {
+			className: "mt-2 text-[13px] text-text flex items-start gap-2",
+			role: "status",
+			"data-testid": "papyrus-agent-status",
+			children: [/* @__PURE__ */ jsx(AlertTriangle, { className: "lucide-inline text-warn shrink-0 mt-0.5" }), i18nT("apps.papyrus.settings.agent_not_installed", { name: saved.custom_agent })]
+		})),
+		ChatEmbed && !noChoice && (installed.length > 0 || usingCustom) && /* @__PURE__ */ jsx("div", {
+			className: "mt-2 text-[13px] text-muted",
+			"data-testid": "papyrus-agent-new-chats",
+			children: i18nT("apps.papyrus.settings.new_chats_only")
+		})
+	] });
+}
 // src/ProjectList.tsx
 /**
 * ProjectList — the Papyrus landing view: create a paper, clone one, or open one.
@@ -2973,7 +3065,8 @@ function ProjectList({ onOpenProject }) {
 							})]
 						})
 					] }, project.name)) })]
-				})] })
+				})] }),
+				/* @__PURE__ */ jsx(PapyrusAgentCard, { onError: setError })
 			]
 		})
 	] });
@@ -3582,6 +3675,7 @@ function PapyrusPage() {
 	const [slotKey, setSlotKey] = useState(null);
 	const [slotCreating, setSlotCreating] = useState(false);
 	const [contextError, setContextError] = useState(null);
+	const [agentNotice, setAgentNotice] = useState(null);
 	const [error, setError] = useState("");
 	const [conflictFile, setConflictFile] = useState(null);
 	const editorRef = useRef(null);
@@ -3971,11 +4065,28 @@ function PapyrusPage() {
 		textPrompt
 	]);
 	/** The context the writing assistant needs: the paper's name and main document.
-	*  The bundled `papyrus-writing` skill supplies everything else (where projects
-	*  live, how to compile, the style rules). */
-	const companionContext = useCallback(() => {
-		return companionContextLines(project ?? "", mainFile).join("\n");
+	*  On the built-in agent the bundled `papyrus-writing` skill supplies everything
+	*  else (where projects live, how to compile, the style rules); an agent the
+	*  person chose brings its own. */
+	const companionContext = useCallback((ownAgent) => {
+		return companionContextLines(project ?? "", mainFile, ownAgent).join("\n");
 	}, [project, mainFile]);
+	/** The agent the paper's chat runs on, '' for the built-in one. Read fresh at
+	*  the click, so an install or a change made since the page loaded counts.
+	*  `effective_agent` is already '' when the chosen agent is not installed, and a
+	*  failed read is the built-in agent too, so the button always opens a chat. */
+	const papyrusAgent = useCallback(async () => {
+		try {
+			const current = await queryClient.fetchQuery({
+				queryKey: SETTINGS_QUERY_KEY,
+				queryFn: () => papyrusApi.getSettings(),
+				staleTime: 0
+			});
+			return typeof current.effective_agent === "string" ? current.effective_agent : "";
+		} catch {
+			return "";
+		}
+	}, [queryClient]);
 	/** Save the paper, then open a new co-author chat in Sessions.
 	*
 	* The built-in embedded the chat beside the PDF. An installed app can embed a
@@ -3984,17 +4095,23 @@ function PapyrusPage() {
 	* widened grant), so the co-author opens in Sessions instead: a persistent-memory
 	* chat whose message box holds the paper's context, ready for the request to be
 	* typed after it. Leaving the page unmounts the editor, so the buffer is flushed
-	* first, and a failed flush stays here (its error is already on screen). */
+	* first, and a failed flush stays here (its error is already on screen).
+	*
+	* With no agent chosen in the settings this is the launch the app always made,
+	* on the person's default agent; a chosen, installed agent is named in it. */
 	const openCoAuthor = useCallback(async () => {
 		if (!await flushBuffer()) return;
+		const agent = await papyrusAgent();
 		openChat({
-			message: companionContext() + "\n\n",
+			...agent ? { agent } : {},
+			message: companionContext(Boolean(agent)) + "\n\n",
 			memoryMode: "persistent"
 		});
 	}, [
 		flushBuffer,
 		openChat,
-		companionContext
+		companionContext,
+		papyrusAgent
 	]);
 	/** Record a conflict when the open file changed on disk under an unsaved buffer.
 	*
@@ -4044,6 +4161,7 @@ function PapyrusPage() {
 	useEffect(() => {
 		setSlotKey(null);
 		setContextError(null);
+		setAgentNotice(null);
 	}, [project]);
 	/** Open, or reopen, the paper's chat. A chat with no message yet gets the
 	*  paper's context silently, as the built-in's new chat did. The context waits
@@ -4058,10 +4176,11 @@ function PapyrusPage() {
 		const paper = project;
 		setSlotCreating(true);
 		try {
-			const { key, empty } = await papyrusApi.agentChat(paper);
+			const { key, empty, agent, agent_fallback: unused } = await papyrusApi.agentChat(paper);
 			if (projectRef.current !== paper) return;
+			setAgentNotice(unused ? i18nT("apps.papyrus.workspace.agent_not_used", { name: unused }) : null);
 			if (empty) try {
-				await papyrusApi.agentContext(key, companionContext());
+				await papyrusApi.agentContext(key, companionContext(Boolean(agent)));
 				setContextError(null);
 			} catch {
 				setContextError(i18nT("apps.papyrus.workspace.context_not_attached"));
@@ -4514,6 +4633,12 @@ function PapyrusPage() {
 								message: contextError,
 								title: i18nT("apps.papyrus.workspace.context_notice_title"),
 								onDismiss: () => setContextError(null)
+							}),
+							/* @__PURE__ */ jsx(ErrorNotice, {
+								className: "m-2 animate-rise",
+								message: agentNotice,
+								title: i18nT("apps.papyrus.workspace.agent_notice_title"),
+								onDismiss: () => setAgentNotice(null)
 							}),
 							/* @__PURE__ */ jsx("div", {
 								className: "flex-1 min-h-0 flex flex-col",

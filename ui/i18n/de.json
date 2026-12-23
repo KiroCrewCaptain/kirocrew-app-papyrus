@@ -101,6 +101,8 @@
         "commit_message_prompt": "Beschreibe diesen Commit. Er erfasst jede Änderung im Papier.",
         "compile": "Kompilieren",
         "compiling": "Wird kompiliert…",
+        "agent_notice_title": "Mit dem integrierten Agenten geöffnet",
+        "agent_not_used": "Der Agent „{{name}}“ konnte für diesen Chat nicht verwendet werden.",
         "context_not_attached": "Erwähne das Paper in deiner nächsten Nachricht, damit der Koautor es sehen kann. Du kannst diesen Hinweis nach der Erwähnung schließen.",
         "context_notice_title": "Paper konnte nicht an den Koautor übergeben werden",
         "cursor_position": "Z. {{line}}, Sp. {{column}}",
@@ -122,6 +124,17 @@
         "warning_count_other": "{{count}} Warnungen",
         "word_count_one": "{{count}} Wort",
         "word_count_other": "{{count}} Wörter"
+      },
+      "settings": {
+        "papyrus_agent": "Papyrus-Agent",
+        "papyrus_agent_tip": "Der Agent, der sich neben deinem Paper öffnet. „Integriert“ nutzt deinen Standardagenten mit den Schreib-Skills von Papyrus. Die anderen Optionen sind die auf diesem Computer installierten Agenten, jeder mit eigenem Prompt und eigenen Skills.",
+        "builtin": "Integriert (Papyrus-Skills)",
+        "agent_missing_option": "{{name}} (nicht installiert)",
+        "no_agents": "Auf diesem Computer ist kein anderer Agent installiert. Agenten, die in ~/.kiro/agents/ hinzugefügt werden, erscheinen in dieser Liste.",
+        "uses_agent": "Der Agent „{{name}}“ öffnet sich neben deinem Paper.",
+        "agent_not_installed": "Auf diesem Computer ist kein Agent namens „{{name}}“ installiert, daher öffnet sich der integrierte Agent neben deinem Paper.",
+        "new_chats_only": "Neue Paper-Chats nutzen diese Auswahl; ein Paper, das schon einen Chat hat, behält dessen Agenten.",
+        "choice_needs_update": "Aktualisiere Kiro Crew, um einen anderen Agenten zu wählen; diese Version öffnet immer den integrierten."
       }
     }
   },

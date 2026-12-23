@@ -42,7 +42,7 @@ import {
   COLLAPSED_TREE_WIDTH,
   PDF_WIDTH_KEY, MIN_PDF_WIDTH, maxPdfWidth, defaultPdfWidth,
   CHAT_WIDTH_KEY, DEFAULT_CHAT_WIDTH, MIN_CHAT_WIDTH, MAX_CHAT_WIDTH, CHAT_OPEN_KEY,
-  maxChatWidth, projectQueryKey,
+  maxChatWidth, projectQueryKey, SETTINGS_QUERY_KEY,
 } from './lib'
 import { loadColumnWidth, loadColumnCollapsed } from './host/columnWidth'
 import { useColumnResize, type CollapseConfig } from './host/useColumnResize'
@@ -213,6 +213,7 @@ export default function PapyrusPage() {
   const [slotKey, setSlotKey] = useState<string | null>(null)
   const [slotCreating, setSlotCreating] = useState(false)
   const [contextError, setContextError] = useState<string | null>(null)
+  const [agentNotice, setAgentNotice] = useState<string | null>(null)
   const [error, setError] = useState('')
   // The file whose on-disk copy diverged from an unsaved buffer (a co-author edit
   // arriving while the user was typing). Blocks saves until reconciled — see
@@ -819,11 +820,29 @@ export default function PapyrusPage() {
   // ── Co-author ──────────────────────────────────────────────────────────────
 
   /** The context the writing assistant needs: the paper's name and main document.
-   *  The bundled `papyrus-writing` skill supplies everything else (where projects
-   *  live, how to compile, the style rules). */
-  const companionContext = useCallback(() => {
-    return companionContextLines(project ?? '', mainFile).join('\n')
+   *  On the built-in agent the bundled `papyrus-writing` skill supplies everything
+   *  else (where projects live, how to compile, the style rules); an agent the
+   *  person chose brings its own. */
+  const companionContext = useCallback((ownAgent: boolean) => {
+    return companionContextLines(project ?? '', mainFile, ownAgent).join('\n')
   }, [project, mainFile])
+
+  /** The agent the paper's chat runs on, '' for the built-in one. Read fresh at
+   *  the click, so an install or a change made since the page loaded counts.
+   *  `effective_agent` is already '' when the chosen agent is not installed, and a
+   *  failed read is the built-in agent too, so the button always opens a chat. */
+  const papyrusAgent = useCallback(async (): Promise<string> => {
+    try {
+      const current = await queryClient.fetchQuery({
+        queryKey: SETTINGS_QUERY_KEY,
+        queryFn: () => papyrusApi.getSettings(),
+        staleTime: 0,
+      })
+      return typeof current.effective_agent === 'string' ? current.effective_agent : ''
+    } catch {
+      return ''
+    }
+  }, [queryClient])
 
   /** Save the paper, then open a new co-author chat in Sessions.
    *
@@ -833,11 +852,19 @@ export default function PapyrusPage() {
    * widened grant), so the co-author opens in Sessions instead: a persistent-memory
    * chat whose message box holds the paper's context, ready for the request to be
    * typed after it. Leaving the page unmounts the editor, so the buffer is flushed
-   * first, and a failed flush stays here (its error is already on screen). */
+   * first, and a failed flush stays here (its error is already on screen).
+   *
+   * With no agent chosen in the settings this is the launch the app always made,
+   * on the person's default agent; a chosen, installed agent is named in it. */
   const openCoAuthor = useCallback(async () => {
     if (!(await flushBuffer())) return
-    openChat({ message: companionContext() + '\n\n', memoryMode: 'persistent' })
-  }, [flushBuffer, openChat, companionContext])
+    const agent = await papyrusAgent()
+    openChat({
+      ...(agent ? { agent } : {}),
+      message: companionContext(Boolean(agent)) + '\n\n',
+      memoryMode: 'persistent',
+    })
+  }, [flushBuffer, openChat, companionContext, papyrusAgent])
 
   /** Record a conflict when the open file changed on disk under an unsaved buffer.
    *
@@ -900,6 +927,7 @@ export default function PapyrusPage() {
   useEffect(() => {
     setSlotKey(null)
     setContextError(null)
+    setAgentNotice(null)
   }, [project])
 
   /** Open, or reopen, the paper's chat. A chat with no message yet gets the
@@ -915,11 +943,12 @@ export default function PapyrusPage() {
     const paper = project
     setSlotCreating(true)
     try {
-      const { key, empty } = await papyrusApi.agentChat(paper)
+      const { key, empty, agent, agent_fallback: unused } = await papyrusApi.agentChat(paper)
       if (projectRef.current !== paper) return
+      setAgentNotice(unused ? i18nT('apps.papyrus.workspace.agent_not_used', { name: unused }) : null)
       if (empty) {
         try {
-          await papyrusApi.agentContext(key, companionContext())
+          await papyrusApi.agentContext(key, companionContext(Boolean(agent)))
           setContextError(null)
         } catch {
           setContextError(i18nT('apps.papyrus.workspace.context_not_attached'))
@@ -1532,6 +1561,12 @@ export default function PapyrusPage() {
               message={contextError}
               title={i18nT('apps.papyrus.workspace.context_notice_title')}
               onDismiss={() => setContextError(null)}
+            />
+            <ErrorNotice
+              className="m-2 animate-rise"
+              message={agentNotice}
+              title={i18nT('apps.papyrus.workspace.agent_notice_title')}
+              onDismiss={() => setAgentNotice(null)}
             />
             <div className="flex-1 min-h-0 flex flex-col">
               {slotKey ? (

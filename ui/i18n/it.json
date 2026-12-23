@@ -102,6 +102,8 @@
         "commit_message_prompt": "Descrivi questo commit. Includerà tutte le modifiche dell’articolo.",
         "compile": "Compila",
         "compiling": "Compilazione…",
+        "agent_notice_title": "Aperta con l’agente integrato",
+        "agent_not_used": "Non è stato possibile usare l’agente “{{name}}” per questa chat.",
         "context_not_attached": "Menziona l'articolo nel prossimo messaggio così il coautore potrà vederlo. Puoi chiudere questo avviso dopo la menzione.",
         "context_notice_title": "Non è stato possibile condividere questo articolo con il coautore",
         "cursor_position": "Riga {{line}}, col. {{column}}",
@@ -126,6 +128,17 @@
         "word_count_many": "{{count}} parole",
         "word_count_one": "{{count}} parola",
         "word_count_other": "{{count}} parole"
+      },
+      "settings": {
+        "papyrus_agent": "Agente Papyrus",
+        "papyrus_agent_tip": "L’agente che si apre accanto al tuo articolo. Integrato usa il tuo agente predefinito con le competenze di scrittura di Papyrus. Le altre scelte sono gli agenti installati su questo computer, ognuno con il proprio prompt e le proprie competenze.",
+        "builtin": "Integrato (competenze Papyrus)",
+        "agent_missing_option": "{{name}} (non installato)",
+        "no_agents": "Nessun altro agente è installato su questo computer. Gli agenti aggiunti a ~/.kiro/agents/ compaiono in questo elenco.",
+        "uses_agent": "L’agente “{{name}}” si apre accanto al tuo articolo.",
+        "agent_not_installed": "Nessun agente chiamato “{{name}}” è installato su questo computer, quindi accanto al tuo articolo si apre l’agente integrato.",
+        "new_chats_only": "Le nuove chat degli articoli usano questa scelta; un articolo che ha già una chat mantiene l’agente di quella chat.",
+        "choice_needs_update": "Aggiorna Kiro Crew per scegliere un altro agente; questa versione apre sempre quello integrato."
       }
     }
   },
