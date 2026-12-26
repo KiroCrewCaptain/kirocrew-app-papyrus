@@ -69,6 +69,7 @@
         "no_compiler_install_bundled_prompt": "Não foi encontrado nenhum compilador LaTeX nesta máquina. Instale o compilador Tectonic incluído: um único download verificado, guardado dentro da pasta do próprio Papyrus.",
         "no_papers_yet": "Ainda sem artigos",
         "none_found": "Nenhum",
+        "owner_only": "Só o proprietário deste Kiro Crew pode fazer isso.",
         "paper": "Artigo",
         "paper_name": "Nome do artigo",
         "papers": "Artigos",

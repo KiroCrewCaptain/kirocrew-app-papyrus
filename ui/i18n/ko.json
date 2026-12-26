@@ -67,6 +67,7 @@
         "no_compiler_install_bundled_prompt": "이 머신에서 LaTeX 컴파일러를 찾을 수 없습니다. 번들된 Tectonic 컴파일러를 설치하세요 — 검증된 단일 다운로드로, Papyrus 전용 폴더 안에 보관됩니다.",
         "no_papers_yet": "아직 논문 없음",
         "none_found": "없음",
+        "owner_only": "이 Kiro Crew의 소유자만 할 수 있습니다.",
         "paper": "논문",
         "paper_name": "논문 이름",
         "papers": "논문",

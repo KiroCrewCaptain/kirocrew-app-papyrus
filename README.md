@@ -189,8 +189,9 @@ that and shows its name under **Compiler**.
   instead and Papyrus says so. Choosing an agent needs Kiro Crew 0.15.0 or later;
   an older one always opens the built-in agent. The choice is saved in
   `…/apps/papyrus/data/settings.json`.
-- **Who can use it:** only the person who set up this Kiro Crew. If someone
-  shared their Kiro Crew with you, Papyrus refuses every request from you.
+- **Who can use it:** only someone Kiro Crew accepts as its owner; Papyrus refuses
+  every request from anyone else. From Kiro Crew 0.19.0 on, only the owner of the
+  machine can delete a paper.
 - **Turn it off:** **Apps → Library**, open the **⋯** menu on Papyrus, choose
   **Disable**. Your papers are kept.
 - **Remove it** (once it is installed from the App Store): the same menu,
@@ -238,8 +239,8 @@ on your computer without one (with an SSH key or a saved sign-in), then try
 again.
 
 **Papyrus shows an error on every action, saying only the owner may do it.**
-You are using a Kiro Crew someone else set up and shared with you. Only its owner
-can use Papyrus.
+You are using a Kiro Crew someone else set up, and it does not accept you as its
+owner. Only someone it accepts can use Papyrus.
 
 ## Development
 
