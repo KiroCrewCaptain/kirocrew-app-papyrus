@@ -45,7 +45,8 @@ Authorization is deny-by-default at four layers, in this order:
    covers a non-owner dashboard subject and every app token, papyrus's own
    included: the page fetches with the owner's session cookie, and the co-author
    agent edits files with its own file tools, so no app-token caller exists. A
-   gateway without the gate refuses every caller.
+   gateway without the gate refuses every caller. Deleting a paper
+   (:data:`_HOST_ONLY`) is the machine owner's alone.
 3. ``_project`` — the project name must be a single validated slug that resolves
    inside the app's own data dir (``store.safe_project_dir``), and the directory
    must exist. A name that fails either is a 400/404, never a filesystem touch.
@@ -143,6 +144,10 @@ _CtxHandler = Callable[[web.Request, Any], Awaitable[web.StreamResponse]]
 WITHHELD = "[output withheld: redaction unavailable]"
 
 
+#: The operations only the machine's owner may ask for: what they destroy, nothing restores.
+_HOST_ONLY = frozenset({"delete_project"})
+
+
 def _owner_only(handler: _Handler) -> _CtxHandler:
     """Deny every request to anyone but the dashboard owner, reads included.
 
@@ -157,7 +162,9 @@ def _owner_only(handler: _Handler) -> _CtxHandler:
     async def _wrapped(request: web.Request, ctx: Any) -> web.StreamResponse:
         if _host.bound() is not ctx:
             _host.bind(ctx)
-        owner_denied = await _host.require_owner(ctx, request, operation)
+        owner_denied = await _host.require_owner(
+            ctx, request, operation, host_only=operation in _HOST_ONLY
+        )
         if owner_denied is not None:
             return owner_denied
         return await handler(request)

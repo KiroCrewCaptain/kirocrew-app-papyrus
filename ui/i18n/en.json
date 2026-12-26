@@ -69,6 +69,7 @@
         "no_compiler_install_bundled_prompt": "No LaTeX compiler was found on this machine. Install the bundled Tectonic compiler — a single verified download, kept inside Papyrus's own folder.",
         "no_papers_yet": "No papers yet",
         "none_found": "None",
+        "owner_only": "Only the owner of this Kiro Crew can do this.",
         "paper": "Paper",
         "paper_name": "Paper name",
         "papers": "Papers",

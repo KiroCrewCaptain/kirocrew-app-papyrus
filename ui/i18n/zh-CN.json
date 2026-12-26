@@ -67,6 +67,7 @@
         "no_compiler_install_bundled_prompt": "在这台机器上没有找到 LaTeX 编译器。请安装随附 Tectonic 编译器——只需一次经过校验的下载，文件仅保存在 Papyrus 专属文件夹内。",
         "no_papers_yet": "还没有论文",
         "none_found": "无",
+        "owner_only": "只有这个 Kiro Crew 的所有者才能执行此操作。",
         "paper": "论文",
         "paper_name": "论文名称",
         "papers": "论文",

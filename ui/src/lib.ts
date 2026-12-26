@@ -271,7 +271,7 @@ export function gitBranchLabel(status: GitStatus | undefined): string {
 }
 
 /**
- * The text to show for a failed create or clone.
+ * The text to show for a failed create, clone or delete.
  *
  * A refused paper name answers `invalid_project_name`, with the character that
  * stopped it when there was one (a name typed in another script stops at its
@@ -279,7 +279,8 @@ export function gitBranchLabel(status: GitStatus | undefined): string {
  * folder name, so it stays a lowercase Latin slug on purpose, and the server's
  * English sentence is only for logs. A refused LETTER is shown with its script
  * and code point, because a Cyrillic or Greek capital renders exactly like the
- * Latin one the rule allows. Any other failure keeps the server's text.
+ * Latin one the rule allows. `owner_only` is explained the same way. Any other
+ * failure keeps the server's text.
  */
 export function projectErrorText(err: Error): string {
   if (err instanceof PapyrusApiError && err.code === 'invalid_project_name') {
@@ -291,6 +292,9 @@ export function projectErrorText(err: Error): string {
     return err.char
       ? i18nT('apps.papyrus.page.invalid_project_name_char', { char: err.char })
       : i18nT('apps.papyrus.page.invalid_project_name')
+  }
+  if (err instanceof PapyrusApiError && err.code === 'owner_only') {
+    return i18nT('apps.papyrus.page.owner_only')
   }
   return err.message
 }

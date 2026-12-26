@@ -68,6 +68,7 @@
         "no_compiler_install_bundled_prompt": "इस मशीन पर कोई LaTeX कंपाइलर नहीं मिला। साथ में दिया गया Tectonic कंपाइलर इंस्टॉल करें — एक ही सत्यापित डाउनलोड, जो Papyrus के अपने फ़ोल्डर में ही रहता है।",
         "no_papers_yet": "अभी कोई पेपर नहीं",
         "none_found": "कोई नहीं",
+        "owner_only": "केवल इस Kiro Crew का मालिक ही यह कर सकता है।",
         "paper": "पेपर",
         "paper_name": "पेपर का नाम",
         "papers": "पेपर",

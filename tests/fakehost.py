@@ -462,6 +462,8 @@ class FakeHealth:
 
 
 OWNER = "U-OWNER"
+#: Someone the owner shares the gateway with: passes the plain gate, never ``host_only``.
+TEAMMATE = "U-TEAMMATE"
 
 
 @dataclass
@@ -501,7 +503,9 @@ class FakeCtx:
     """The gateway's ``AppContext`` at App Kit level 1, as Papyrus reads it.
 
     ``require_owner`` is the host predicate: the configured owner, as a dashboard
-    subject (no app claim). Everyone else gets the host's 403 ``owner_only``.
+    subject (no app claim). :data:`TEAMMATE` passes too unless ``host_only`` is asked,
+    an argument the host knows from level 115 on. Everyone else gets the host's 403
+    ``owner_only``.
     """
 
     data_dir: Path
@@ -518,7 +522,11 @@ class FakeCtx:
         if self.verified_download is None:
             self.verified_download = FakeDownloader(self.data_dir)
 
-    async def require_owner(self, request: web.Request, operation: str) -> web.StreamResponse | None:
+    async def require_owner(
+        self, request: web.Request, operation: str, **scope: bool
+    ) -> web.StreamResponse | None:
+        if scope and self.sdk_level < 115:
+            raise TypeError("require_owner() got an unexpected keyword argument")
         self.owner_calls.append(operation)
         user = request.get("user", OWNER)
         app_claim = request.get("app", "")
@@ -526,5 +534,7 @@ class FakeCtx:
             return None
         if self.owner is not None and "user" not in request and "app" not in request:
             # A test request that carries no identity is the owner's dashboard call.
+            return None
+        if user == TEAMMATE and request.get("app") == "" and not scope.get("host_only"):
             return None
         return web.json_response({"error": "owner only", "code": "owner_only"}, status=403)

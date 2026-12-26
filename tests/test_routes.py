@@ -35,7 +35,7 @@ from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
 
 from backend import _host, gitops, latex, routes, settings, store, tectonic
-from fakehost import FakeCtx, FakeRoster
+from fakehost import TEAMMATE, FakeCtx, FakeRoster
 from helpers import async_wait_until, await_until
 
 
@@ -212,6 +212,50 @@ class TestOwnerGate:
         response = await guarded(_gated_request("GET", "/x", user=_OWNER), bare)
         assert response.status == 403
         assert _json_of(response)["code"] == "owner_only"
+
+    @pytest.mark.parametrize(
+        ("level", "user", "deleted"),
+        [
+            (_host.HOST_ONLY_SDK_LEVEL, _OWNER, True),
+            (_host.HOST_ONLY_SDK_LEVEL, TEAMMATE, False),
+            (_host.HOST_ONLY_SDK_LEVEL - 1, _OWNER, True),
+            (_host.HOST_ONLY_SDK_LEVEL - 1, TEAMMATE, True),
+        ],
+    )
+    async def test_deleting_a_paper_is_the_machine_owners_where_the_host_can_tell(
+        self, app_ctx: FakeCtx, project: Path, level: int, user: str, deleted: bool
+    ) -> None:
+        app_ctx.sdk_level = level
+        before = sorted(p.name for p in project.iterdir())
+        handlers = {(m, p): h for m, p, h in _registered_routes()}
+        full = f"{routes.API_BASE}/project"
+        response = await handlers[("DELETE", full)](
+            _gated_request("DELETE", f"{full}?name=my-paper", user=user)
+        )
+        assert response.status == (200 if deleted else 403)
+        if deleted:
+            assert not project.exists()
+        else:
+            assert _json_of(response)["code"] == "owner_only"
+            assert sorted(p.name for p in project.iterdir()) == before
+
+    async def test_deleting_a_paper_is_the_only_action_kept_for_the_machine_owner(
+        self, app_ctx: FakeCtx, project: Path
+    ) -> None:
+        app_ctx.sdk_level = _host.HOST_ONLY_SDK_LEVEL
+        kept = []
+        for method, path, handler in routes.ROUTES:
+
+            @functools.wraps(handler)
+            async def _reached(_request: web.Request) -> web.StreamResponse:
+                return web.json_response({})
+
+            response = await routes._owner_only(_reached)(
+                _gated_request(method, path, user=TEAMMATE), app_ctx
+            )
+            if response.status == 403:
+                kept.append((method, path))
+        assert kept == [("DELETE", "/project")]
 
     async def test_the_hosts_refusal_is_returned_unchanged(self, data_root: Path) -> None:
         """A stale pre-owner session gets the host's 401, not a rewritten 403."""

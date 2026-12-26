@@ -11,7 +11,8 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import ProjectList from '../src/ProjectList'
 import { renderWithProviders } from './helpers'
-import { papyrusApi, type Project } from '../src/api'
+import { papyrusApi, PapyrusApiError, type Project } from '../src/api'
+import { i18nT } from '../src/i18n'
 
 vi.mock('../src/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/api')>()),
@@ -105,6 +106,18 @@ describe('ProjectList delete', () => {
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete', exact: true }))
     await waitFor(() => expect(mocked.deleteProject).toHaveBeenCalledWith('draft'))
     expect(await screen.findByText('paper is locked')).toBeTruthy()
+    expect(screen.getByText('draft')).toBeTruthy()
+  })
+
+  it('explains a delete kept for the owner of the computer', async () => {
+    mocked.deleteProject.mockRejectedValue(
+      new PapyrusApiError('owner authorization required', 403, '', 'owner_only', ''),
+    )
+    mount([project('draft')])
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete draft' }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete', exact: true }))
+    expect(await screen.findByText(i18nT('apps.papyrus.page.owner_only'))).toBeTruthy()
+    expect(screen.queryByText('owner authorization required')).toBeNull()
     expect(screen.getByText('draft')).toBeTruthy()
   })
 })

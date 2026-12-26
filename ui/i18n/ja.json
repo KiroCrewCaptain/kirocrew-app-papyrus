@@ -67,6 +67,7 @@
         "no_compiler_install_bundled_prompt": "このマシンで LaTeX コンパイラーが見つかりません。バンドルされた Tectonic コンパイラーをインストールしてください。Papyrus 独自のフォルダー内に保持される、検証済みの単一ダウンロード。",
         "no_papers_yet": "まだペーパーがありません",
         "none_found": "なし",
+        "owner_only": "この操作は、このKiro Crewの所有者だけが行えます。",
         "paper": "ペーパー",
         "paper_name": "ペーパー名",
         "papers": "ペーパー",

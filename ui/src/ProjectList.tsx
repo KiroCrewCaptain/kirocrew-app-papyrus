@@ -161,7 +161,7 @@ export default function ProjectList({ onOpenProject }: ProjectListProps) {
       queryClient.removeQueries({ queryKey: ['papyrus', 'git', name] })
       return invalidate()
     },
-    onError: (err: Error) => setError(err.message),
+    onError: (err: Error) => setError(projectErrorText(err)),
   })
 
   const renameMutation = useMutation({
